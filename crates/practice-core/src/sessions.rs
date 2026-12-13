@@ -33,12 +33,56 @@ pub fn add_session(conn: &mut Connection, session: &NewSession) -> Result<String
     Ok(id)
 }
 
+pub fn delete_session(conn: &Connection, session_id: &str) -> Result<()> {
+    conn.execute("DELETE FROM sessions WHERE id = ?1", params![session_id])?;
+    Ok(())
+}
+
+/// Replace a session's contents (after editing it in the journal). The id,
+/// source and import key are kept so re-imports still recognise it.
+pub fn replace_session(
+    conn: &mut Connection,
+    session_id: &str,
+    session: &NewSession,
+) -> Result<()> {
+    let tx = conn.transaction()?;
+    let (source, import_key, created_at): (String, Option<String>, String) = tx.query_row(
+        "SELECT source, import_key, created_at FROM sessions WHERE id = ?1",
+        params![session_id],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )?;
+    tx.execute("DELETE FROM sessions WHERE id = ?1", params![session_id])?;
+    write_session(
+        &tx,
+        session_id,
+        session,
+        &source,
+        import_key.as_deref(),
+        &created_at,
+    )?;
+    tx.commit()?;
+    Ok(())
+}
+
 pub(crate) fn insert_session(
     conn: &Connection,
     session: &NewSession,
     source: &str,
     import_key: Option<&str>,
 ) -> Result<String> {
+    let id = new_id();
+    write_session(conn, &id, session, source, import_key, &now())?;
+    Ok(id)
+}
+
+fn write_session(
+    conn: &Connection,
+    id: &str,
+    session: &NewSession,
+    source: &str,
+    import_key: Option<&str>,
+    created_at: &str,
+) -> Result<()> {
     if session.segments.is_empty() {
         return Err(Error::Invalid(
             "a session needs at least one segment".into(),
@@ -46,11 +90,10 @@ pub(crate) fn insert_session(
     }
     let started = session.segments.iter().map(|s| s.started_at).min().unwrap();
     let ended = session.segments.iter().map(|s| s.ended_at).max().unwrap();
-    let id = new_id();
     let now = now();
     conn.execute(
         "INSERT INTO sessions (id, instrument, started_at, ended_at, notes, source, import_key, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8)",
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
         params![
             id,
             session.instrument.as_str(),
@@ -59,6 +102,7 @@ pub(crate) fn insert_session(
             session.notes,
             source,
             import_key,
+            created_at,
             now
         ],
     )?;
@@ -89,5 +133,5 @@ pub(crate) fn insert_session(
             )?;
         }
     }
-    Ok(id)
+    Ok(())
 }

@@ -160,3 +160,121 @@ fn merge_moves_segments_and_values() {
     let artists = by_attribute(&conn, "Artist", &Filter::default()).unwrap();
     assert_eq!(get(&artists, "Rod Stewart"), 25.0);
 }
+
+#[test]
+fn journal_and_exports() {
+    let mut conn = open_in_memory().unwrap();
+    let g = Some(Instrument::Guitar);
+    let hes = get_or_create_tag(&conn, "Hesitation Blues", g, TagKind::Piece).unwrap();
+    let slide = get_or_create_tag(&conn, "Slide", g, TagKind::Technique).unwrap();
+    add_tag_value(&conn, &hes, "Artist", "Rev. Gary Davis").unwrap();
+    add_session(
+        &mut conn,
+        &NewSession {
+            instrument: Instrument::Guitar,
+            notes: Some("felt good".into()),
+            segments: vec![
+                seg("2026-03-01T09:00:00Z", 10, vec![hes.clone(), slide.clone()]),
+                seg("2026-03-01T09:10:00Z", 5, vec![]),
+            ],
+        },
+    )
+    .unwrap();
+    add_session(
+        &mut conn,
+        &NewSession {
+            instrument: Instrument::Piano,
+            notes: None,
+            segments: vec![seg("2026-03-02T09:00:00Z", 20, vec![])],
+        },
+    )
+    .unwrap();
+
+    use practice_core::journal::{sessions, tags, JournalQuery};
+    let all = sessions(&conn, &JournalQuery::default()).unwrap();
+    assert_eq!(all.len(), 2);
+    assert_eq!(all[0].instrument, "piano", "newest first");
+    let guitar = sessions(
+        &conn,
+        &JournalQuery {
+            instrument: g,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(guitar[0].duration_seconds, 15 * 60);
+    assert_eq!(
+        guitar[0].segments[0].tags[0].name, "Hesitation Blues",
+        "pieces listed before techniques"
+    );
+    let found = sessions(
+        &conn,
+        &JournalQuery {
+            search: Some("hesitation".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(found.len(), 1);
+    let by_tag = sessions(
+        &conn,
+        &JournalQuery {
+            tag_id: Some(slide.clone()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(by_tag.len(), 1);
+
+    let t = tags(&conn, g, false).unwrap();
+    let h = t.iter().find(|x| x.name == "Hesitation Blues").unwrap();
+    assert_eq!((h.sessions, h.seconds), (1, 600));
+    assert_eq!(h.values[0].value, "Rev. Gary Davis");
+
+    let mut buf = Vec::new();
+    assert_eq!(practice_core::export::csv(&conn, &mut buf).unwrap(), 3);
+    let text = String::from_utf8(buf).unwrap();
+    assert!(text.contains("Hesitation Blues; Slide"));
+    let mut jbuf = Vec::new();
+    practice_core::export::json(&conn, &mut jbuf).unwrap();
+    let v: serde_json::Value = serde_json::from_slice(&jbuf).unwrap();
+    assert_eq!(v["sessions"].as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn edit_and_delete_session() {
+    let mut conn = open_in_memory().unwrap();
+    let id = add_session(
+        &mut conn,
+        &NewSession {
+            instrument: Instrument::Guitar,
+            notes: None,
+            segments: vec![seg("2026-03-01T09:00:00Z", 10, vec![])],
+        },
+    )
+    .unwrap();
+    let tag = get_or_create_tag(&conn, "Delia", Some(Instrument::Guitar), TagKind::Piece).unwrap();
+    practice_core::sessions::replace_session(
+        &mut conn,
+        &id,
+        &NewSession {
+            instrument: Instrument::Guitar,
+            notes: Some("fixed".into()),
+            segments: vec![
+                seg("2026-03-01T09:00:00Z", 6, vec![tag.clone()]),
+                seg("2026-03-01T09:06:00Z", 4, vec![]),
+            ],
+        },
+    )
+    .unwrap();
+    let s = practice_core::journal::sessions(&conn, &Default::default()).unwrap();
+    assert_eq!(
+        (s.len(), s[0].id.as_str(), s[0].segments.len()),
+        (1, id.as_str(), 2)
+    );
+    practice_core::sessions::delete_session(&conn, &id).unwrap();
+    let n: i64 = conn
+        .query_row("SELECT COUNT(*) FROM segments", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(n, 0, "segments cascade");
+}

@@ -1,8 +1,18 @@
 # Design: data model and import
 
-Status: step 1 of the plan. The Tauri app shell comes in step 2 and sits on top of
-`crates/practice-core`, which holds all storage, import and stats logic so it can be
-tested without a GUI.
+The Tauri app (`app/`) is a thin shell over `crates/practice-core`, which holds all storage,
+timer, import and stats logic so it can be tested without a GUI.
+
+## Timer
+
+- The running session is saved to the database after every change (`app_state` table), so
+  quitting or a crash never loses it.
+- Switching ends the current segment and starts the next at the same instant.
+- Segments shorter than 5 seconds (accidental switches) are dropped at stop.
+- A heartbeat is recorded every 10 seconds. If the app was unseen for more than 15 minutes
+  while the timer ran (sleep, crash), the app asks whether to keep that time.
+- Stopping produces a draft that you review (split, merge, retag, adjust minutes) before it
+  is saved.
 
 ## Stack
 

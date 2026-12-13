@@ -109,3 +109,10 @@ CREATE TABLE IF NOT EXISTS import_runs (
     merges_applied  INTEGER NOT NULL,
     created_at      TEXT NOT NULL
 );
+
+-- Small key/value store: the running timer (for crash recovery) and settings.
+CREATE TABLE IF NOT EXISTS app_state (
+    key        TEXT PRIMARY KEY,
+    value      TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);

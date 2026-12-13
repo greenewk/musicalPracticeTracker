@@ -193,3 +193,108 @@ pub fn override_segment_value(
     )?;
     Ok(())
 }
+
+pub fn set_archived(conn: &Connection, tag_id: &str, archived: bool) -> Result<()> {
+    conn.execute(
+        "UPDATE tags SET archived = ?2, updated_at = ?3 WHERE id = ?1",
+        params![tag_id, archived, now()],
+    )?;
+    Ok(())
+}
+
+pub fn set_instrument(
+    conn: &Connection,
+    tag_id: &str,
+    instrument: Option<Instrument>,
+) -> Result<()> {
+    conn.execute(
+        "UPDATE tags SET instrument = ?2, updated_at = ?3 WHERE id = ?1",
+        params![tag_id, instrument.map(|i| i.as_str()), now()],
+    )?;
+    Ok(())
+}
+
+/// Replace all of a tag's values for one attribute, e.g. set Artist to
+/// ["Rev. Gary Davis"]. An empty list clears the attribute.
+pub fn set_tag_values(
+    conn: &mut Connection,
+    tag_id: &str,
+    attribute: &str,
+    values: &[String],
+) -> Result<()> {
+    let tx = conn.transaction()?;
+    let attr_id = attribute_id(&tx, attribute)?;
+    tx.execute(
+        "DELETE FROM tag_attribute_values WHERE tag_id = ?1 AND attribute_value_id IN
+           (SELECT id FROM attribute_values WHERE attribute_id = ?2)",
+        params![tag_id, attr_id],
+    )?;
+    for v in values.iter().filter(|v| !v.trim().is_empty()) {
+        add_tag_value(&tx, tag_id, attribute, v)?;
+    }
+    tx.execute(
+        "UPDATE tags SET updated_at = ?2 WHERE id = ?1",
+        params![tag_id, now()],
+    )?;
+    tx.commit()?;
+    Ok(())
+}
+
+/// Delete a tag only if no segment uses it; otherwise archive it instead.
+/// Returns true if deleted.
+pub fn delete_or_archive(conn: &Connection, tag_id: &str) -> Result<bool> {
+    let used: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM segment_tags WHERE tag_id = ?1",
+        params![tag_id],
+        |r| r.get(0),
+    )?;
+    if used == 0 {
+        conn.execute("DELETE FROM tags WHERE id = ?1", params![tag_id])?;
+        Ok(true)
+    } else {
+        set_archived(conn, tag_id, true)?;
+        Ok(false)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::open_in_memory;
+
+    #[test]
+    fn values_replace_and_delete_rules() {
+        let mut conn = open_in_memory().unwrap();
+        let t =
+            get_or_create_tag(&conn, "Candyman", Some(Instrument::Guitar), TagKind::Piece).unwrap();
+        assert_eq!(
+            get_or_create_tag(
+                &conn,
+                "  candyman ",
+                Some(Instrument::Guitar),
+                TagKind::Piece
+            )
+            .unwrap(),
+            t
+        );
+        set_tag_values(
+            &mut conn,
+            &t,
+            "Artist",
+            &["Rev. Gary Davis".into(), "Mississippi John Hurt".into()],
+        )
+        .unwrap();
+        set_tag_values(&mut conn, &t, "artist", &["Rev. Gary Davis".into()]).unwrap();
+        let n: i64 = conn
+            .query_row("SELECT COUNT(*) FROM tag_attribute_values", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(n, 1);
+        assert!(
+            delete_or_archive(&conn, &t).unwrap(),
+            "unused tag is deleted"
+        );
+        assert!(set_tag_values(&mut conn, "x", "Nope", &[]).is_err());
+    }
+}

@@ -25,7 +25,7 @@ pub struct Filter {
     pub to: Option<DateTime<FixedOffset>>,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct Total {
     pub label: String,
     pub seconds: f64,

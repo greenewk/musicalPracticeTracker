@@ -5,15 +5,20 @@
 
 pub mod andante;
 pub mod db;
+pub mod export;
+pub mod journal;
 pub mod normalize;
 pub mod sessions;
+pub mod settings;
 pub mod stats;
 pub mod tags;
+pub mod timer;
 
 pub use db::{open, open_in_memory, Error, Result};
 
 /// Instruments the tracker knows about.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Instrument {
     Guitar,
     Piano,
@@ -24,6 +29,14 @@ impl Instrument {
         match self {
             Instrument::Guitar => "guitar",
             Instrument::Piano => "piano",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Instrument> {
+        match s {
+            "guitar" => Some(Instrument::Guitar),
+            "piano" => Some(Instrument::Piano),
+            _ => None,
         }
     }
 }

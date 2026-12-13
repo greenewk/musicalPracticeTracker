@@ -1,0 +1,23 @@
+[package]
+name = "practice-tracker"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-only"
+description = "Menu-bar practice tracker"
+
+[lib]
+name = "practice_tracker_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2.8", features = [] }
+
+[dependencies]
+practice-core = { path = "../../crates/practice-core" }
+tauri = { version = "2.13", features = ["tray-icon", "image-png"] }
+tauri-plugin-dialog = "2.9"
+tauri-plugin-global-shortcut = "2.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+chrono = { version = "0.4", features = ["serde"] }
+rusqlite = { version = "0.32", features = ["bundled"] }

@@ -77,7 +77,8 @@ pub fn parse_csv<R: Read>(reader: R) -> Result<Vec<AndanteRow>> {
 }
 
 /// Why two titles were suggested for merging.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[serde(tag = "type", content = "similarity", rename_all = "snake_case")]
 pub enum MergeReason {
     /// Same apart from case, spacing, quotes or punctuation.
     SameName,
@@ -85,7 +86,7 @@ pub enum MergeReason {
     SimilarSpelling(f64),
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct MergeSuggestion {
     /// The title to keep: the most used spelling.
     pub keep: String,
@@ -142,7 +143,7 @@ pub fn suggest_merges(rows: &[AndanteRow]) -> Vec<MergeSuggestion> {
     out
 }
 
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize)]
 pub struct ImportReport {
     pub rows: usize,
     pub minutes: i64,
