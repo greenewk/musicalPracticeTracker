@@ -1,0 +1,11 @@
+/target
+node_modules/
+dist/
+
+# Personal practice data must never be committed (this repo is public).
+*.csv
+!crates/**/tests/fixtures/*.csv
+*.db
+*.db-*
+*.sqlite
+data/
