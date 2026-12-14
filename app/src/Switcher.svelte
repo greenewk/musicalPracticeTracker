@@ -20,6 +20,7 @@
   const instrument = $derived<Instrument>(active?.instrument ?? chosenInstrument);
 
   type Item =
+    | { type: "untagged" }
     | { type: "tag"; tag: TagSummary }
     | { type: "create"; name: string; kind: Kind };
 
@@ -32,6 +33,8 @@
       ? rank(q, pool, (t) => t.name)
       : pool; // already most-recent first
     const out: Item[] = ranked.slice(0, 8).map((tag) => ({ type: "tag", tag }));
+    // With nothing typed, Enter starts (or switches to) an untagged part.
+    if (!q && chips.length === 0) out.unshift({ type: "untagged" });
     const exact = store.tags.some(
       (t) => t.name.toLowerCase() === q.toLowerCase() && (t.instrument === null || t.instrument === instrument),
     );
@@ -60,7 +63,7 @@
   });
 
   async function resolve(item: Item | undefined): Promise<string | null> {
-    if (!item) return null;
+    if (!item || item.type === "untagged") return null;
     if (item.type === "tag") return item.tag.id;
     return api.tagCreate(item.name, instrument, item.kind);
   }
@@ -170,10 +173,12 @@
   </div>
 
   <ul>
-    {#each items as item, i (item.type === "tag" ? item.tag.id : `create-${item.kind}`)}
+    {#each items as item, i (item.type === "tag" ? item.tag.id : item.type === "untagged" ? "untagged" : `create-${item.kind}`)}
       <li class:hl={i === highlighted}>
         <button class="item" onmouseenter={() => (highlighted = i)} onclick={() => { highlighted = i; commit(false); }}>
-          {#if item.type === "tag"}
+          {#if item.type === "untagged"}
+            <span class="dot"></span><span>{active ? "Switch to untagged" : "Start untagged"}</span><span class="faint small">tag it later</span>
+          {:else if item.type === "tag"}
             <span class="dot {item.tag.instrument ?? "both"}"></span>
             <span>{item.tag.name}</span>
             {#if item.tag.kind !== "piece"}<span class="kind-badge">{item.tag.kind}</span>{/if}
