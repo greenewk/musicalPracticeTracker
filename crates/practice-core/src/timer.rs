@@ -74,6 +74,9 @@ pub struct ActiveSession {
     pub notes: Option<String>,
     /// Last time the app confirmed it was alive while this session ran.
     pub last_heartbeat: Dt,
+    /// Paused by the microphone (not by hand), so playing again may resume it.
+    #[serde(default)]
+    pub auto_paused: bool,
 }
 
 impl ActiveSession {
@@ -164,6 +167,7 @@ pub fn start(
         segments: vec![ActiveSegment::new(tag_ids, now)],
         notes: None,
         last_heartbeat: now,
+        auto_paused: false,
     };
     save(conn, &s)?;
     Ok(s)
@@ -178,6 +182,7 @@ pub fn switch(conn: &Connection, tag_ids: Vec<String>, now: Dt) -> Result<Active
     cur.ended_at = Some(now);
     s.segments.push(ActiveSegment::new(tag_ids, now));
     s.last_heartbeat = now;
+    s.auto_paused = false;
     save(conn, &s)?;
     Ok(s)
 }
@@ -214,6 +219,7 @@ pub fn pause(conn: &Connection, now: Dt) -> Result<ActiveSession> {
     let mut s = require_active(conn)?;
     s.current_mut().halt(now);
     s.last_heartbeat = now;
+    s.auto_paused = false;
     save(conn, &s)?;
     Ok(s)
 }
@@ -224,8 +230,40 @@ pub fn resume(conn: &Connection, now: Dt) -> Result<ActiveSession> {
         s.current_mut().running_since = Some(now);
     }
     s.last_heartbeat = now;
+    s.auto_paused = false;
     save(conn, &s)?;
     Ok(s)
+}
+
+/// The microphone heard nothing since `quiet_since`: pause, and don't count
+/// the quiet stretch. Returns None if nothing was running.
+pub fn auto_pause(conn: &Connection, quiet_since: Dt, now: Dt) -> Result<Option<ActiveSession>> {
+    let Some(mut s) = active(conn)? else {
+        return Ok(None);
+    };
+    let Some(since) = s.current().running_since else {
+        return Ok(None);
+    };
+    s.current_mut().halt(quiet_since.clamp(since, now));
+    s.last_heartbeat = now;
+    s.auto_paused = true;
+    save(conn, &s)?;
+    Ok(Some(s))
+}
+
+/// Playing again after an auto-pause. Leaves sessions paused by hand alone.
+pub fn auto_resume(conn: &Connection, now: Dt) -> Result<Option<ActiveSession>> {
+    let Some(mut s) = active(conn)? else {
+        return Ok(None);
+    };
+    if !(s.auto_paused && s.is_paused()) {
+        return Ok(None);
+    }
+    s.current_mut().running_since = Some(now);
+    s.last_heartbeat = now;
+    s.auto_paused = false;
+    save(conn, &s)?;
+    Ok(Some(s))
 }
 
 /// Record that the app is alive. Call every 30 seconds or so while running.
@@ -365,6 +403,34 @@ mod tests {
     fn at(min: i64) -> Dt {
         DateTime::parse_from_rfc3339("2026-12-14T09:00:00-05:00").unwrap()
             + chrono::Duration::minutes(min)
+    }
+
+    #[test]
+    fn auto_pause_trims_the_quiet_and_resumes_only_its_own_pause() {
+        let conn = open_in_memory().unwrap();
+        start(&conn, Instrument::Guitar, vec![], at(0)).unwrap();
+        // Quiet from minute 10, noticed at minute 12.
+        let s = auto_pause(&conn, at(10), at(12)).unwrap().unwrap();
+        assert!(s.is_paused() && s.auto_paused);
+        assert_eq!(s.elapsed_seconds(at(20)), 10 * 60);
+        assert!(auto_pause(&conn, at(12), at(13)).unwrap().is_none());
+        let s = auto_resume(&conn, at(20)).unwrap().unwrap();
+        assert!(!s.is_paused() && !s.auto_paused);
+        assert_eq!(s.elapsed_seconds(at(25)), 15 * 60);
+        // Quiet "since" before the segment ran is clamped to its start.
+        switch(&conn, vec![], at(30)).unwrap();
+        let s = auto_pause(&conn, at(25), at(32)).unwrap().unwrap();
+        assert_eq!(s.current().elapsed_seconds(at(40)), 0);
+        // A pause by hand is never auto-resumed.
+        resume(&conn, at(33)).unwrap();
+        pause(&conn, at(34)).unwrap();
+        assert!(auto_resume(&conn, at(35)).unwrap().is_none());
+        // Old saved state without the field still loads.
+        let mut v: serde_json::Value =
+            serde_json::from_str(&settings::get(&conn, ACTIVE_KEY).unwrap().unwrap()).unwrap();
+        v.as_object_mut().unwrap().remove("auto_paused");
+        settings::set(&conn, ACTIVE_KEY, &v.to_string()).unwrap();
+        assert!(!active(&conn).unwrap().unwrap().auto_paused);
     }
 
     #[test]

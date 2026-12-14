@@ -182,7 +182,14 @@ pub fn refresh(app: &AppHandle) {
                 );
                 (
                     Some(title),
-                    format!("{name} · {seg} (session {total})"),
+                    format!(
+                        "{name} · {seg} (session {total}){}",
+                        if s.auto_paused {
+                            " · paused, quiet"
+                        } else {
+                            ""
+                        }
+                    ),
                     p,
                     true,
                 )

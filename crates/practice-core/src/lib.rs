@@ -7,6 +7,7 @@ pub mod andante;
 pub mod db;
 pub mod export;
 pub mod journal;
+pub mod listen;
 pub mod normalize;
 pub mod sessions;
 pub mod settings;

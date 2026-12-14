@@ -543,3 +543,29 @@ pub fn main_show(app: AppHandle, route: Option<String>) -> R<()> {
     show_main(&app, route.as_deref());
     Ok(())
 }
+
+// ---------- Auto-pause (microphone) ----------
+
+#[tauri::command]
+pub fn listen_settings_get(
+    listen: State<crate::listen::ListenState>,
+) -> practice_core::listen::ListenSettings {
+    listen.settings.lock().unwrap().clone()
+}
+
+#[tauri::command]
+pub fn listen_settings_set(
+    state: State<AppState>,
+    listen: State<crate::listen::ListenState>,
+    settings: practice_core::listen::ListenSettings,
+) -> R<practice_core::listen::ListenSettings> {
+    let saved =
+        practice_core::listen::set_settings(&state.db.lock().unwrap(), &settings).map_err(err)?;
+    *listen.settings.lock().unwrap() = saved.clone();
+    Ok(saved)
+}
+
+#[tauri::command]
+pub fn listen_status(listen: State<crate::listen::ListenState>) -> crate::listen::ListenStatus {
+    listen.status.lock().unwrap().clone()
+}
