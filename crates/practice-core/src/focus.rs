@@ -342,3 +342,102 @@ pub fn focus_totals(conn: &Connection, focus_id: &str) -> Result<f64> {
         .map(|(_, seconds, _)| seconds)
         .sum())
 }
+
+const RUSTY_MIN_SESSIONS: usize = 10;
+const QUIET_DAYS: i64 = 30;
+const RUSTY_SHOWN: usize = 3;
+
+/// A tag Greene played a lot on this instrument but not lately.
+#[derive(Debug, Clone, Serialize)]
+pub struct RustyTag {
+    pub tag_id: String,
+    pub name: String,
+    pub sessions: usize,
+    /// Start of the last session containing the tag.
+    pub last_played: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Nudges {
+    pub rusty: Vec<RustyTag>,
+    /// Other instruments with no session in 30+ days: `(instrument, last session start)`.
+    pub idle_instruments: Vec<(Instrument, Option<String>)>,
+}
+
+/// Rusty tags for `instrument` (10+ sessions, none in the last 30 days, not in
+/// the active focus, top 3 by sessions then name) and other instruments that
+/// have been quiet for 30+ days after being played at least once.
+pub fn nudges(
+    conn: &Connection,
+    instrument: Instrument,
+    now: DateTime<FixedOffset>,
+) -> Result<Nudges> {
+    let cutoff = now - chrono::Duration::days(QUIET_DAYS);
+    let in_focus = active_focus(conn, instrument)?
+        .map(|f| f.item_ids)
+        .unwrap_or_default();
+
+    let mut stmt = conn.prepare(
+        "SELECT DISTINCT t.id, t.name, s.id, s.started_at
+         FROM tags t
+         JOIN segment_tags st ON st.tag_id = t.id
+         JOIN segments g ON g.id = st.segment_id
+         JOIN sessions s ON s.id = g.session_id
+         WHERE s.instrument = ?1 AND t.archived = 0 AND t.practice_only = 0",
+    )?;
+    let mut rows = stmt.query(params![instrument.as_str()])?;
+    // tag id -> (name, session count, latest session start)
+    let mut per_tag: HashMap<String, (String, usize, DateTime<FixedOffset>)> = HashMap::new();
+    while let Some(row) = rows.next()? {
+        let tag_id: String = row.get(0)?;
+        let started = parse_ts(&row.get::<_, String>(3)?)?;
+        let entry = per_tag
+            .entry(tag_id)
+            .or_insert_with(|| (row.get(1).unwrap_or_default(), 0, started));
+        entry.1 += 1;
+        if started > entry.2 {
+            entry.2 = started;
+        }
+    }
+    let mut rusty: Vec<RustyTag> = per_tag
+        .into_iter()
+        .filter(|(id, (_, n, last))| {
+            *n >= RUSTY_MIN_SESSIONS && *last < cutoff && !in_focus.contains(id)
+        })
+        .map(|(tag_id, (name, sessions, last))| RustyTag {
+            tag_id,
+            name,
+            sessions,
+            last_played: last.to_rfc3339(),
+        })
+        .collect();
+    rusty.sort_by(|a, b| b.sessions.cmp(&a.sessions).then(a.name.cmp(&b.name)));
+    rusty.truncate(RUSTY_SHOWN);
+
+    let mut idle_instruments = Vec::new();
+    for other in [Instrument::Guitar, Instrument::Piano] {
+        if other == instrument {
+            continue;
+        }
+        let mut stmt = conn.prepare("SELECT started_at FROM sessions WHERE instrument = ?1")?;
+        let starts = stmt
+            .query_map(params![other.as_str()], |r| r.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut latest: Option<(DateTime<FixedOffset>, String)> = None;
+        for s in starts {
+            let t = parse_ts(&s)?;
+            if latest.as_ref().is_none_or(|(l, _)| t > *l) {
+                latest = Some((t, s));
+            }
+        }
+        if let Some((t, s)) = latest {
+            if t < now - chrono::Duration::days(QUIET_DAYS) {
+                idle_instruments.push((other, Some(s)));
+            }
+        }
+    }
+    Ok(Nudges {
+        rusty,
+        idle_instruments,
+    })
+}

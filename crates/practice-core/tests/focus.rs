@@ -1,6 +1,6 @@
 use chrono::{DateTime, FixedOffset};
 use practice_core::focus::{
-    active_focus, create_focus, finish_focus, focus_totals, focus_view, past_focuses,
+    active_focus, create_focus, finish_focus, focus_totals, focus_view, nudges, past_focuses,
     set_focus_items,
 };
 use practice_core::sessions::{add_session, NewSegment, NewSession};
@@ -488,4 +488,193 @@ fn readding_an_item_starts_a_new_listed_window() {
     set_focus_items(&mut conn, &id, &[a.clone(), b.clone()]).unwrap();
     assert_ne!(added(&conn, &b), "2026-12-01T00:00:00+00:00");
     assert_eq!(focus_totals(&conn, &id).unwrap(), 0.0);
+}
+
+const NOW: &str = "2026-12-14T12:00:00+00:00";
+
+/// `n` one-minute sessions, the last one at `last`, earlier ones a day apart before it.
+fn play_n(conn: &mut Connection, inst: Instrument, tag: &String, n: i64, last: &str) {
+    for i in 0..n {
+        let start = ts(last) - chrono::Duration::days(i);
+        play(conn, inst, &start.to_rfc3339(), 1, &[tag], None);
+    }
+}
+
+fn rusty_names(conn: &Connection) -> Vec<String> {
+    nudges(conn, Instrument::Guitar, ts(NOW))
+        .unwrap()
+        .rusty
+        .into_iter()
+        .map(|r| r.name)
+        .collect()
+}
+
+#[test]
+fn rusty_needs_ten_sessions_and_thirty_days() {
+    let mut conn = open_in_memory().unwrap();
+    let nine = piece(&conn, "Nine");
+    let old = piece(&conn, "Old");
+    let recent = piece(&conn, "Recent");
+    play_n(
+        &mut conn,
+        Instrument::Guitar,
+        &nine,
+        9,
+        "2026-11-13T10:00:00+00:00",
+    );
+    play_n(
+        &mut conn,
+        Instrument::Guitar,
+        &old,
+        10,
+        "2026-11-13T10:00:00+00:00",
+    );
+    play_n(
+        &mut conn,
+        Instrument::Guitar,
+        &recent,
+        10,
+        "2026-11-15T10:00:00+00:00",
+    );
+    let n = nudges(&conn, Instrument::Guitar, ts(NOW)).unwrap();
+    assert_eq!(n.rusty.len(), 1);
+    assert_eq!(n.rusty[0].name, "Old");
+    assert_eq!(n.rusty[0].tag_id, old);
+    assert_eq!(n.rusty[0].sessions, 10);
+    assert_eq!(n.rusty[0].last_played, "2026-11-13T10:00:00+00:00");
+}
+
+#[test]
+fn rusty_compares_instants_not_strings() {
+    let mut conn = open_in_memory().unwrap();
+    let t = piece(&conn, "Offset");
+    // 2026-11-14T13:00-05:00 is 18:00Z, i.e. 29.75 days before NOW: not rusty.
+    play_n(
+        &mut conn,
+        Instrument::Guitar,
+        &t,
+        10,
+        "2026-11-14T13:00:00-05:00",
+    );
+    assert!(rusty_names(&conn).is_empty());
+}
+
+#[test]
+fn rusty_top_three_by_sessions() {
+    let mut conn = open_in_memory().unwrap();
+    for (name, n) in [("D", 10), ("B", 12), ("A", 12), ("C", 15), ("E", 11)] {
+        let t = piece(&conn, name);
+        play_n(
+            &mut conn,
+            Instrument::Guitar,
+            &t,
+            n,
+            "2026-10-01T10:00:00+00:00",
+        );
+    }
+    assert_eq!(rusty_names(&conn), vec!["C", "A", "B"]);
+}
+
+#[test]
+fn rusty_excludes_focus_items_archived_and_other_instrument() {
+    let mut conn = open_in_memory().unwrap();
+    let f = piece(&conn, "InFocus");
+    let arch = piece(&conn, "Archived");
+    let po = piece(&conn, "PracticeOnly");
+    let pno =
+        get_or_create_tag(&conn, "PianoThing", Some(Instrument::Piano), TagKind::Piece).unwrap();
+    let keep = piece(&conn, "Keep");
+    for t in [&f, &arch, &po, &keep] {
+        play_n(
+            &mut conn,
+            Instrument::Guitar,
+            t,
+            10,
+            "2026-10-01T10:00:00+00:00",
+        );
+    }
+    play_n(
+        &mut conn,
+        Instrument::Piano,
+        &pno,
+        10,
+        "2026-10-01T10:00:00+00:00",
+    );
+    conn.execute("UPDATE tags SET archived = 1 WHERE id = ?1", [&arch])
+        .unwrap();
+    conn.execute("UPDATE tags SET practice_only = 1 WHERE id = ?1", [&po])
+        .unwrap();
+    create_focus(&conn, "F", G, std::slice::from_ref(&f)).unwrap();
+    assert_eq!(rusty_names(&conn), vec!["Keep"]);
+}
+
+#[test]
+fn rusty_counts_only_sessions_on_that_instrument() {
+    let mut conn = open_in_memory().unwrap();
+    let both = get_or_create_tag(&conn, "Both", None, TagKind::Technique).unwrap();
+    play_n(
+        &mut conn,
+        Instrument::Guitar,
+        &both,
+        6,
+        "2026-10-01T10:00:00+00:00",
+    );
+    play_n(
+        &mut conn,
+        Instrument::Piano,
+        &both,
+        6,
+        "2026-10-01T10:00:00+00:00",
+    );
+    assert!(rusty_names(&conn).is_empty());
+}
+
+#[test]
+fn idle_piano_after_thirty_days() {
+    let mut conn = open_in_memory().unwrap();
+    let p = piece(&conn, "P");
+    play(
+        &mut conn,
+        Instrument::Guitar,
+        "2026-12-13T10:00:00+00:00",
+        1,
+        &[&p],
+        None,
+    );
+    play(
+        &mut conn,
+        Instrument::Piano,
+        "2026-11-13T10:00:00+00:00",
+        1,
+        &[&p],
+        None,
+    );
+    let n = nudges(&conn, Instrument::Guitar, ts(NOW)).unwrap();
+    assert_eq!(
+        n.idle_instruments,
+        vec![(
+            Instrument::Piano,
+            Some("2026-11-13T10:00:00+00:00".to_string())
+        )]
+    );
+    // 29 days ago: not idle.
+    let mut conn = open_in_memory().unwrap();
+    let p = piece(&conn, "P");
+    play(
+        &mut conn,
+        Instrument::Piano,
+        "2026-11-15T10:00:00+00:00",
+        1,
+        &[&p],
+        None,
+    );
+    let n = nudges(&conn, Instrument::Guitar, ts(NOW)).unwrap();
+    assert!(n.idle_instruments.is_empty());
+}
+
+#[test]
+fn never_played_instrument_not_idle() {
+    let conn = open_in_memory().unwrap();
+    let n = nudges(&conn, Instrument::Guitar, ts(NOW)).unwrap();
+    assert!(n.idle_instruments.is_empty());
 }
