@@ -52,12 +52,12 @@
 </script>
 
 <div class="page">
-  <h1>Import from Andante</h1>
+  <div class="page-head"><h1>Import from Andante</h1></div>
   <p class="muted">In Andante, export each instrument's journal as CSV, then import the files here one at a time. Mood and focus are skipped. Importing the same file again adds nothing.</p>
   <div class="row"><button onclick={choose}>Choose CSV file…</button>{#if path}<span class="muted path">{path}</span>{/if}</div>
 
   {#if preview}
-    <div class="card">
+    <div class="panel">
       <div class="row">
         <strong>{preview.rows.toLocaleString()} sessions</strong>
         <span class="muted">· {Math.round(preview.minutes / 60).toLocaleString()} hours · {preview.titles} titles · {preview.first} to {preview.last}</span>
@@ -79,7 +79,7 @@
             <tr>
               <td><input type="checkbox" bind:checked={accepted[i]} disabled={s.reason.type === "same_name"} /></td>
               <td>{p.keep}</td>
-              <td><button class="ghost" title="Keep the other spelling" onclick={() => (swapped[i] = !swapped[i])}>⇄</button></td>
+              <td><button class="ghost" aria-label="Swap which spelling to keep" title="Keep the other spelling" onclick={() => (swapped[i] = !swapped[i])}>⇄</button></td>
               <td>{p.merge}</td>
               <td class="muted">{s.reason.type === "same_name" ? "same name" : "similar spelling"}</td>
             </tr>
@@ -92,7 +92,7 @@
   {/if}
 
   {#if report}
-    <div class="card">
+    <div class="panel">
       <strong>Imported {report.inserted.toLocaleString()} sessions</strong>
       <span class="muted"> ({Math.round(report.minutes / 60).toLocaleString()} hours in the file{report.already_imported ? `, ${report.already_imported} were already imported` : ""}{report.merges_applied ? `, ${report.merges_applied} retitled by merges` : ""}).</span>
       <p class="muted">Next, open Tags to set kinds (technique, concept) and details like artist and key.</p>
@@ -102,7 +102,5 @@
 </div>
 
 <style>
-  .page { display: flex; flex-direction: column; gap: 12px; max-width: 900px; }
   .path { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  p { margin: 0; }
 </style>

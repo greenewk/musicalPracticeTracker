@@ -215,3 +215,46 @@ pub fn by_attribute(conn: &Connection, attribute: &str, f: &Filter) -> Result<Ve
     }
     Ok(finish(map, total))
 }
+
+/// Headline numbers for a filter: total time, sessions and days practiced.
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize)]
+pub struct Summary {
+    pub seconds: f64,
+    pub sessions: usize,
+    pub days: usize,
+}
+
+pub fn summary(conn: &Connection, f: &Filter) -> Result<Summary> {
+    let mut stmt = conn.prepare(
+        "SELECT g.session_id, g.started_at, g.duration_seconds FROM segments g
+         JOIN sessions s ON s.id = g.session_id
+         WHERE (?1 IS NULL OR s.instrument = ?1)",
+    )?;
+    let inst = f.instrument.map(|i| i.as_str());
+    let rows = stmt.query_map(params![inst], |r| {
+        Ok((
+            r.get::<_, String>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, i64>(2)?,
+        ))
+    })?;
+    let mut sessions = std::collections::HashSet::new();
+    let mut days = std::collections::HashSet::new();
+    let mut seconds = 0.0;
+    for row in rows {
+        let (session, started, secs) = row?;
+        let t = DateTime::parse_from_rfc3339(&started)
+            .map_err(|e| crate::Error::Invalid(format!("bad timestamp {started}: {e}")))?;
+        if f.from.is_some_and(|from| t < from) || f.to.is_some_and(|to| t >= to) {
+            continue;
+        }
+        seconds += secs as f64;
+        sessions.insert(session);
+        days.insert(t.date_naive());
+    }
+    Ok(Summary {
+        seconds,
+        sessions: sessions.len(),
+        days: days.len(),
+    })
+}

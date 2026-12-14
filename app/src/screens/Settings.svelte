@@ -43,8 +43,8 @@
 <svelte:window onkeydown={record} />
 
 <div class="page">
-  <h1>Settings</h1>
-  <section class="card">
+  <div class="page-head"><h1>Settings</h1></div>
+  <section>
     <h2>Quick switcher shortcut</h2>
     <p class="muted">Opens the switcher from any app.</p>
     <div class="row">
@@ -52,7 +52,7 @@
       <button onclick={() => { recording = !recording; error = ""; message = ""; }}>{recording ? "Cancel" : "Change"}</button>
     </div>
   </section>
-  <section class="card">
+  <section>
     <h2>Export</h2>
     <p class="muted">Your data, in formats any tool can read.</p>
     <div class="row"><button onclick={() => exportAs("csv")}>Export CSV (one row per part)</button><button onclick={() => exportAs("json")}>Export everything (JSON)</button></div>
@@ -62,8 +62,8 @@
 </div>
 
 <style>
-  .page { display: flex; flex-direction: column; gap: 14px; max-width: 700px; }
-  section { display: flex; flex-direction: column; gap: 8px; }
-  p { margin: 0; }
+  .page { max-width: 640px; gap: 0; }
+  .page-head { margin-bottom: 8px; }
+  section { display: flex; flex-direction: column; gap: 8px; padding: 18px 0; border-bottom: 1px solid var(--line); }
   .big { font-size: 15px; padding: 4px 10px; }
 </style>

@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { api, errorText, type AttributeView, type Instrument, type Total } from "../lib/api";
+  import { api, errorText, type AttributeView, type Instrument, type Summary, type Total } from "../lib/api";
+  import { store } from "../lib/store.svelte";
   import { hours, localIso } from "../lib/format";
 
   type Range = "30d" | "year" | "lastyear" | "all" | "custom";
@@ -29,23 +30,30 @@
     void groupBy; void range; void instrument; void fromDate; void toDate;
     const [from, to] = bounds();
     api.stats(groupBy, from, to, instrument).then((r) => { rows = r; error = ""; }).catch((e) => (error = errorText(e)));
+    api.statsSummary(from, to, instrument).then((s) => (summary = s)).catch(() => {});
   });
 
-  const total = $derived(rows.reduce((s, r) => s + (groupBy === "tag" ? 0 : r.seconds), 0));
+  let summary = $state<Summary | null>(null);
+  // "Practice" was Andante's catch-all, so it isn't a real piece.
+  const GENERIC = new Set(["practice", "untagged", "not set"]);
+  const isGeneric = (label: string) => GENERIC.has(label.toLowerCase());
+  const display = (label: string) => (label.toLowerCase() === "practice" ? "General practice" : label);
+  function barClass(label: string): string {
+    if (isGeneric(label)) return "generic";
+    if (instrument) return instrument;
+    if (groupBy !== "tag") return "";
+    const insts = new Set(store.tags.filter((t) => t.name === label).map((t) => t.instrument ?? "both"));
+    return insts.size === 1 ? [...insts][0] : "";
+  }
+
   const max = $derived(Math.max(1, ...rows.map((r) => r.seconds)));
   const year = new Date().getFullYear();
 </script>
 
 <div class="page">
-  <h1>Stats</h1>
+  <div class="page-head"><h1>Stats</h1></div>
   <div class="row controls">
-    <label class="row">Group by
-      <select bind:value={groupBy}>
-        <option value="tag">Tag</option>
-        {#each attributes as a}<option value={a.name}>{a.name}</option>{/each}
-      </select>
-    </label>
-    <select bind:value={range}>
+    <select bind:value={range} aria-label="Date range">
       <option value="30d">Last 30 days</option>
       <option value="year">{year}</option>
       <option value="lastyear">{year - 1}</option>
@@ -53,27 +61,45 @@
       <option value="custom">Custom…</option>
     </select>
     {#if range === "custom"}
-      <input type="date" bind:value={fromDate} /> to <input type="date" bind:value={toDate} />
+      <input type="date" bind:value={fromDate} /> <span class="faint">to</span> <input type="date" bind:value={toDate} />
     {/if}
     <div class="seg">
       <button class:on={instrument === null} onclick={() => (instrument = null)}>All</button>
-      <button class:on={instrument === "guitar"} onclick={() => (instrument = "guitar")}>Guitar</button>
-      <button class:on={instrument === "piano"} onclick={() => (instrument = "piano")}>Piano</button>
+      <button class:on={instrument === "guitar"} onclick={() => (instrument = "guitar")}><span class="dot guitar"></span>Guitar</button>
+      <button class:on={instrument === "piano"} onclick={() => (instrument = "piano")}><span class="dot piano"></span>Piano</button>
     </div>
+    <span class="spacer"></span>
+    <label class="row"><span class="faint small">Group by</span>
+      <select bind:value={groupBy}>
+        <option value="tag">Tag</option>
+        {#each attributes as a}<option value={a.name}>{a.name}</option>{/each}
+      </select>
+    </label>
   </div>
 
-  {#if groupBy !== "tag" && total}<p class="muted">{hours(total)} in total. A part with several pieces is split evenly between them.</p>{/if}
-  {#if groupBy === "tag"}<p class="muted">Pieces share a part's time evenly. Techniques on the same part count its full time, so they can add up to more than 100%.</p>{/if}
+  {#if summary}
+    <div class="stats-row">
+      <div class="stat"><div class="label">Time</div><div class="value">{(summary.seconds / 3600).toFixed(summary.seconds >= 360000 ? 0 : 1)}<small>h</small></div></div>
+      <div class="stat"><div class="label">Sessions</div><div class="value">{summary.sessions.toLocaleString()}</div></div>
+      <div class="stat"><div class="label">Days practiced</div><div class="value">{summary.days.toLocaleString()}</div></div>
+      <div class="stat"><div class="label">Average session</div><div class="value">{summary.sessions ? Math.round(summary.seconds / summary.sessions / 60) : 0}<small>min</small></div></div>
+    </div>
+  {/if}
+
+  <p class="faint small">
+    {#if groupBy === "tag"}Pieces share a part's time evenly. Techniques on the same part count its full time, so shares can add up to more than 100%. General practice is the catch-all from Andante.
+    {:else}A part with several pieces is split evenly between them. “Not set” is time on pieces with no {groupBy.toLowerCase()} yet.{/if}
+  </p>
 
   <table>
     <thead><tr><th>{groupBy === "tag" ? "Tag" : groupBy}</th><th class="num">Time</th><th class="num">Share</th><th class="barcol"></th></tr></thead>
     <tbody>
-      {#each rows as r (r.label)}
-        <tr>
-          <td class:muted={r.label === "Not set" || r.label === "Untagged"}>{r.label}</td>
+      {#each rows as r, i (i)}
+        <tr class:generic={isGeneric(r.label)}>
+          <td class="lbl">{display(r.label)}</td>
           <td class="num">{hours(r.seconds)}</td>
-          <td class="num">{(r.share * 100).toFixed(1)}%</td>
-          <td class="barcol"><div class="bar" style="width: {(r.seconds / max) * 100}%"></div></td>
+          <td class="num muted">{(r.share * 100).toFixed(1)}%</td>
+          <td class="barcol"><div class="bar {barClass(r.label)}" style="width: max(3px, {(r.seconds / max) * 100}%)"></div></td>
         </tr>
       {:else}
         <tr><td colspan="4" class="muted">No practice in this range.</td></tr>
@@ -84,9 +110,14 @@
 </div>
 
 <style>
-  .page { display: flex; flex-direction: column; gap: 12px; max-width: 900px; }
   .controls { flex-wrap: wrap; }
-  .barcol { width: 40%; }
-  .bar { height: 10px; border-radius: 5px; background: var(--accent); min-width: 2px; }
-  p { margin: 0; }
+  .seg .dot { margin-right: 6px; }
+  .stats-row { padding: 4px 0 2px; }
+  .barcol { width: 42%; }
+  .bar { height: 6px; border-radius: 2px; background: var(--accent); opacity: 0.9; }
+  .bar.guitar { background: var(--guitar); }
+  .bar.piano { background: var(--piano); }
+  .bar.both, .bar:not(.guitar):not(.piano):not(.generic) { background: var(--neutral-bar); }
+  .bar.generic { background: var(--line-strong); }
+  tr.generic .lbl { color: var(--muted); font-style: italic; }
 </style>

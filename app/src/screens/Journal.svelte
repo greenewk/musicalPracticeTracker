@@ -95,7 +95,7 @@
 </script>
 
 <div class="page">
-  <div class="row">
+  <div class="page-head">
     <h1>Journal</h1>
     <span class="spacer"></span>
     <button onclick={newSession}>+ Add session</button>
@@ -104,15 +104,15 @@
   <div class="row filters">
     <div class="seg">
       <button class:on={instrument === null} onclick={() => (instrument = null)}>All</button>
-      <button class:on={instrument === "guitar"} onclick={() => (instrument = "guitar")}>Guitar</button>
-      <button class:on={instrument === "piano"} onclick={() => (instrument = "piano")}>Piano</button>
+      <button class:on={instrument === "guitar"} onclick={() => (instrument = "guitar")}><span class="dot guitar"></span>Guitar</button>
+      <button class:on={instrument === "piano"} onclick={() => (instrument = "piano")}><span class="dot piano"></span>Piano</button>
     </div>
     <input class="search" placeholder="Search tags and notes" bind:value={search} />
-    {#if tagFilterName}<span class="chip">{tagFilterName}<button onclick={() => (tagId = null)}>×</button></span>{/if}
+    {#if tagFilterName}<span class="chip">{tagFilterName}<button aria-label="Clear tag filter" onclick={() => (tagId = null)}>×</button></span>{/if}
   </div>
 
   {#if editing}
-    <div class="card edit">
+    <div class="panel edit">
       <h2>{editing.id ? "Edit session" : "Add a session"}</h2>
       <SessionEditor bind:draft={editing.draft} editableStart editableInstrument={!editing.id} />
       <div class="row"><button class="primary" onclick={saveEdit}>Save</button><button class="ghost" onclick={() => (editing = null)}>Cancel</button></div>
@@ -122,57 +122,81 @@
   {#if error}<p class="error">{error}</p>{/if}
 
   {#each groups as g}
-    <h3 class="day">{dayLabel(g.items[0].started_at)}</h3>
-    {#each g.items as s (s.id)}
-      <div class="card session">
-        <div class="row">
-          <span class="muted">{timeOfDay(s.started_at)}</span>
-          {#if instrument === null}<span class="chip">{s.instrument === "guitar" ? "Guitar" : "Piano"}</span>{/if}
-          <span class="spacer"></span>
-          <strong>{minutes(s.duration_seconds)}</strong>
-          <button class="ghost" onclick={() => (editing = { id: s.id, draft: toDraft(s) })}>Edit</button>
-          {#if confirmDelete === s.id}
-            <button class="danger" onclick={() => del(s.id)}>Delete</button><button class="ghost" onclick={() => (confirmDelete = null)}>Keep</button>
-          {:else}
-            <button class="ghost" onclick={() => (confirmDelete = s.id)}>Delete…</button>
-          {/if}
-        </div>
-        {#each s.segments as seg}
-          <div class="row part">
-            <div class="tags row">
-              {#each seg.tags as t}
-                <button class="chip {t.kind}" onclick={() => (tagId = t.id)}>{t.name}</button>
-              {:else}
-                <span class="chip untagged">Untagged</span>
-              {/each}
-            </div>
-            {#if seg.bpm || seg.metronome_used}<span class="muted small">{seg.metronome_used ? "♩ metronome" : ""}{seg.bpm ? ` ${seg.bpm} BPM` : ""}</span>{/if}
-            {#if seg.notes}<span class="muted small note">{seg.notes}</span>{/if}
-            <span class="spacer"></span>
-            {#if s.segments.length > 1}<span class="muted num">{minutes(seg.duration_seconds)}</span>{/if}
-          </div>
-        {/each}
-        {#if s.notes}<p class="notes">{s.notes}</p>{/if}
+    <section class="day">
+      <div class="dayhead">
+        <h3>{dayLabel(g.items[0].started_at)}</h3>
+        <span class="faint small tnum">{minutes(g.items.reduce((n, s) => n + s.duration_seconds, 0))}</span>
       </div>
-    {/each}
+      {#each g.items as s (s.id)}
+        <article class="session {s.instrument}">
+          <div class="when">
+            <span class="tnum">{timeOfDay(s.started_at)}</span>
+            {#if instrument === null}<span class="inst {s.instrument}">{s.instrument === "guitar" ? "Guitar" : "Piano"}</span>{/if}
+          </div>
+          <div class="body">
+            {#each s.segments as seg}
+              <div class="part">
+                <div class="tags">
+                  {#each seg.tags as t}
+                    <button class="chip {t.kind}" title="Show only {t.name}" onclick={() => (tagId = t.id)}>{t.name}</button>
+                  {:else}
+                    <span class="chip untagged">Untagged</span>
+                  {/each}
+                  {#if seg.metronome_used || seg.bpm}<span class="faint small">{seg.metronome_used ? "♩" : ""}{seg.bpm ? ` ${seg.bpm} BPM` : seg.metronome_used ? " metronome" : ""}</span>{/if}
+                  {#if seg.notes}<span class="faint small note" title={seg.notes}>{seg.notes}</span>{/if}
+                </div>
+                {#if s.segments.length > 1}<span class="faint small tnum">{minutes(seg.duration_seconds)}</span>{/if}
+              </div>
+            {/each}
+            {#if s.segments.length > 1}
+              <div class="split" aria-hidden="true">
+                {#each s.segments as seg}<span style="flex: {seg.duration_seconds}"></span>{/each}
+              </div>
+            {/if}
+            {#if s.notes}<p class="notes">{s.notes}</p>{/if}
+          </div>
+          <div class="side">
+            <strong class="tnum">{minutes(s.duration_seconds)}</strong>
+            <div class="actions" class:show={confirmDelete === s.id}>
+              {#if confirmDelete === s.id}
+                <button class="danger" onclick={() => del(s.id)}>Delete</button><button class="ghost" onclick={() => (confirmDelete = null)}>Keep</button>
+              {:else}
+                <button class="ghost" onclick={() => (editing = { id: s.id, draft: toDraft(s) })}>Edit</button>
+                <button class="ghost" onclick={() => (confirmDelete = s.id)}>Delete…</button>
+              {/if}
+            </div>
+          </div>
+        </article>
+      {/each}
+    </section>
   {:else}
     <p class="muted">No sessions yet. Start the timer, add one by hand, or import your Andante history.</p>
   {/each}
 
-  {#if more && sessions.length}<button onclick={() => load(false)}>Load more</button>{/if}
+  {#if more && sessions.length}<div><button onclick={() => load(false)}>Load more</button></div>{/if}
 </div>
 
 <style>
-  .page { display: flex; flex-direction: column; gap: 10px; max-width: 900px; }
   .filters { flex-wrap: wrap; }
+  .seg .dot { margin-right: 6px; }
   .search { width: 260px; }
-  .day { margin-top: 14px; }
-  .session { display: flex; flex-direction: column; gap: 6px; padding: 10px 14px; }
-  .part { padding-left: 2px; }
-  .tags { flex-wrap: wrap; gap: 6px; }
-  .tags .chip { cursor: pointer; }
-  .small { font-size: 12px; }
-  .note { max-width: 380px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .notes { margin: 2px 0 0; color: var(--muted); }
-  .edit { display: flex; flex-direction: column; gap: 12px; }
+  .edit { display: flex; flex-direction: column; gap: 14px; }
+  .day { display: flex; flex-direction: column; }
+  .dayhead { display: flex; align-items: baseline; justify-content: space-between; padding: 22px 0 6px; }
+  .session { display: grid; grid-template-columns: 92px 1fr auto; gap: 14px; padding: 11px 0; border-top: 1px solid var(--line); position: relative; }
+  .when { display: flex; flex-direction: column; gap: 4px; color: var(--muted); padding-top: 2px; }
+  .body { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+  .part { display: flex; gap: 10px; align-items: center; }
+  .tags { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; flex: 1; min-width: 0; }
+  .note { max-width: 360px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .notes { color: var(--muted); font-size: 13px; }
+  .split { display: flex; gap: 2px; height: 4px; margin-top: 2px; border-radius: 2px; overflow: hidden; }
+  .split span { background: var(--neutral-bar); opacity: 0.55; }
+  .split span:nth-child(even) { opacity: 0.3; }
+  .session.guitar .split span { background: var(--guitar); }
+  .session.piano .split span { background: var(--piano); }
+  .side { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; padding-top: 2px; }
+  .actions { display: flex; gap: 2px; opacity: 0; transition: opacity 0.12s; }
+  .actions button { height: 24px; padding: 0 8px; font-size: 12px; }
+  .session:hover .actions, .session:focus-within .actions, .actions.show { opacity: 1; }
 </style>

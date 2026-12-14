@@ -7,6 +7,7 @@ export function clock(seconds: number): string {
 }
 
 export function minutes(seconds: number): string {
+  if (seconds <= 0) return "0 min";
   if (seconds < 60) return `${Math.round(seconds)} sec`;
   const m = Math.round(seconds / 60);
   if (m < 60) return `${m} min`;
@@ -64,4 +65,15 @@ export function localIso(d: Date): string {
 /** Value for an <input type="datetime-local">. */
 export function toInputValue(iso: string): string {
   return localIso(new Date(iso)).slice(0, 16);
+}
+
+/** Parses "25", "2:30" (minutes:seconds) or "1:05:00" into seconds. */
+export function parseDuration(text: string): number | null {
+  const t = text.trim();
+  if (!t) return null;
+  if (/^\d+(\.\d+)?$/.test(t)) return Math.round(Number(t) * 60);
+  const parts = t.split(":").map((p) => p.trim());
+  if (parts.length < 2 || parts.length > 3 || parts.some((p) => !/^\d+$/.test(p))) return null;
+  const n = parts.map(Number);
+  return parts.length === 2 ? n[0] * 60 + n[1] : n[0] * 3600 + n[1] * 60 + n[2];
 }

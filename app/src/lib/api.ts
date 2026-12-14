@@ -79,6 +79,7 @@ export interface SessionView {
 }
 export interface AttributeView { id: string; name: string; values: string[] }
 export interface Total { label: string; seconds: number; share: number }
+export interface Summary { seconds: number; sessions: number; days: number }
 export type MergeReason = { type: "same_name" } | { type: "similar_spelling"; similarity: number };
 export interface MergeSuggestion {
   keep: string;
@@ -153,6 +154,8 @@ export const api = {
 
   stats: (groupBy: string, from: string | null, to: string | null, instrument: Instrument | null) =>
     invoke<Total[]>("stats", { groupBy, from, to, instrumentName: instrument }),
+  statsSummary: (from: string | null, to: string | null, instrument: Instrument | null) =>
+    invoke<Summary>("stats_summary", { from, to, instrumentName: instrument }),
 
   importPreview: (path: string) => invoke<ImportPreview>("import_preview", { path }),
   importCommit: (path: string, instrument: Instrument, merges: Record<string, string>) =>

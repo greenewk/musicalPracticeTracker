@@ -1,13 +1,14 @@
 <script lang="ts">
   // Chips plus a type-ahead for choosing several tags.
   import { api, errorText, type Instrument, type Kind } from "../lib/api";
-  import { score } from "../lib/fuzzy";
+  import { rank } from "../lib/fuzzy";
   import { store, tagName } from "../lib/store.svelte";
 
-  let { selected = $bindable<string[]>([]), instrument, placeholder = "Add tag…" }: {
+  let { selected = $bindable<string[]>([]), instrument, placeholder = "Add tag…", wide = false }: {
     selected: string[];
     instrument: Instrument | null;
     placeholder?: string;
+    wide?: boolean;
   } = $props();
 
   let query = $state("");
@@ -16,6 +17,7 @@
   let error = $state("");
 
   const kindOf = (id: string) => store.tags.find((t) => t.id === id)?.kind ?? "piece";
+  const instOf = (id: string | undefined) => store.tags.find((t) => t.id === id)?.instrument ?? "both";
 
   type Opt = { id?: string; name: string; create?: Kind };
   const options = $derived.by<Opt[]>(() => {
@@ -23,7 +25,7 @@
     const pool = store.tags.filter(
       (t) => !t.archived && !selected.includes(t.id) && (!instrument || !t.instrument || t.instrument === instrument),
     );
-    const ranked = (q ? pool.map((t) => ({ t, s: score(q, t.name) })).filter((x) => x.s > 0).sort((a, b) => b.s - a.s).map((x) => x.t) : pool).slice(0, 8);
+    const ranked = (q ? rank(q, pool, (t) => t.name) : pool).slice(0, 8);
     const out: Opt[] = ranked.map((t) => ({ id: t.id, name: t.name }));
     if (q && !store.tags.some((t) => t.name.toLowerCase() === q.toLowerCase())) {
       out.push({ name: q, create: "piece" }, { name: q, create: "technique" });
@@ -53,11 +55,10 @@
   }
 </script>
 
-<div class="picker">
+<div class="picker" class:wide>
   {#each selected as id (id)}
-    <span class="chip {kindOf(id)}">{tagName(id)}<button aria-label="Remove" onclick={() => (selected = selected.filter((x) => x !== id))}>×</button></span>
+    <span class="chip {kindOf(id)}">{tagName(id)}<button aria-label="Remove {tagName(id)}" onclick={() => (selected = selected.filter((x) => x !== id))}>×</button></span>
   {/each}
-  {#if selected.length === 0}<span class="chip untagged">Untagged</span>{/if}
   <div class="ta">
     <input
       bind:value={query}
@@ -72,7 +73,7 @@
       <ul>
         {#each options as o, i}
           <li><button class:hl={i === hl} onmousedown={(e) => { e.preventDefault(); choose(o); }}>
-            {#if o.create}<span class="muted">Create {o.create}</span> “{o.name}”{:else}{o.name}{/if}
+            {#if o.create}<span class="muted">Create {o.create}</span> “{o.name}”{:else}<span class="dot {instOf(o.id)}"></span>{o.name}{#if kindOf(o.id ?? "") !== "piece"}<span class="kind-badge">{kindOf(o.id ?? "")}</span>{/if}{/if}
           </button></li>
         {/each}
       </ul>
@@ -84,9 +85,11 @@
 <style>
   .picker { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
   .ta { position: relative; }
-  .ta input { width: 230px; padding: 3px 8px; }
-  ul { position: absolute; z-index: 20; top: 100%; left: 0; min-width: 240px; list-style: none; margin: 4px 0 0; padding: 4px;
-    background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 24px #0008; }
-  li button { width: 100%; text-align: left; border: 0; background: transparent; padding: 6px 8px; }
-  li button.hl, li button:hover { background: var(--panel-2); }
+  .wide .ta { flex: 1; min-width: 260px; }
+  .wide .ta input { width: 100%; height: 36px; font-size: 15px; }
+  .ta input { width: 260px; }
+  ul { position: absolute; z-index: 20; top: 100%; left: 0; min-width: 280px; list-style: none; margin: 4px 0 0; padding: 4px;
+    background: #24242a; border: 1px solid var(--line-strong); border-radius: 10px; box-shadow: 0 12px 32px #000a; }
+  li button { width: 100%; justify-content: flex-start; gap: 8px; height: 30px; border: 0; background: transparent; padding: 0 8px; border-radius: 6px; }
+  li button.hl, li button:hover:not(:disabled) { background: var(--hover); }
 </style>

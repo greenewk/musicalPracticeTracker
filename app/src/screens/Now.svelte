@@ -1,8 +1,9 @@
 <script lang="ts">
-  import { api, errorText, type Instrument } from "../lib/api";
-  import { clock, minutes, timeOfDay } from "../lib/format";
+  import { api, errorText, type Instrument, type Summary } from "../lib/api";
+  import { clock, localIso, minutes, timeOfDay } from "../lib/format";
   import { segmentElapsed, store, tagLabel } from "../lib/store.svelte";
   import TagPicker from "../components/TagPicker.svelte";
+  import RecentTags from "../components/RecentTags.svelte";
 
   let { onReview }: { onReview: () => void } = $props();
 
@@ -17,6 +18,19 @@
   const current = $derived(active ? active.segments[active.segments.length - 1] : null);
   const now = $derived(store.tick + store.skew);
   const paused = $derived(!!current && !current.running_since);
+
+  // Today and this week, refreshed whenever the timer state changes.
+  let today = $state<Summary | null>(null);
+  let week = $state<Summary | null>(null);
+  $effect(() => {
+    void store.timer;
+    const d = new Date();
+    d.setHours(0, 0, 0, 0);
+    const monday = new Date(d);
+    monday.setDate(d.getDate() - ((d.getDay() + 6) % 7));
+    api.statsSummary(localIso(d), null, null).then((s) => (today = s)).catch(() => {});
+    api.statsSummary(localIso(monday), null, null).then((s) => (week = s)).catch(() => {});
+  });
 
   let switchTags = $state<string[]>([]);
   let bpm = $state<string>("");
@@ -55,13 +69,22 @@
 
   let confirmCancel = $state(false);
   function fmtHotkey(h: string) {
-    return h.replace("Control", "⌃").replace("Alt", "⌥").replace("Shift", "⇧").replace(/Super|Command|Cmd|Meta/, "⌘").replace(/Key([A-Z])/, "$1").replace("Space", "Space").replaceAll("+", "");
+    return h.replace("Control", "⌃").replace("Alt", "⌥").replace("Shift", "⇧").replace(/Super|Command|Cmd|Meta/, "⌘").replace(/Key([A-Z])/, "$1").replaceAll("+", "");
   }
+  const sessionTotal = $derived(active ? active.segments.reduce((s, g) => s + segmentElapsed(g, now), 0) : 0);
 </script>
 
 <div class="page">
+  <div class="page-head">
+    <h1>{active ? "Practicing" : "Practice"}</h1>
+    <span class="spacer"></span>
+    {#if today && week}
+      <span class="muted small tnum">Today <strong>{minutes(today.seconds + (active ? sessionTotal : 0))}</strong> · This week <strong>{minutes(week.seconds + (active ? sessionTotal : 0))}</strong></span>
+    {/if}
+  </div>
+
   {#if t?.gap && active}
-    <div class="banner row">
+    <div class="banner warn">
       <span>The timer kept running while your Mac was away from {timeOfDay(t.gap.from)} to {timeOfDay(t.gap.to)} ({minutes((new Date(t.gap.to).getTime() - new Date(t.gap.from).getTime()) / 1000)}).</span>
       <span class="spacer"></span>
       <button onclick={() => run(() => api.timerResolveGap(true))}>Keep that time</button>
@@ -70,73 +93,84 @@
   {/if}
 
   {#if t?.draft}
-    <div class="banner row"><span>A finished session is waiting for review.</span><span class="spacer"></span><button class="primary" onclick={onReview}>Review it</button></div>
+    <div class="banner"><span>A finished session is waiting for review.</span><span class="spacer"></span><button class="primary" onclick={onReview}>Review it</button></div>
   {/if}
 
   {#if active && current}
-    <section class="card running">
+    <section class="panel running">
       <div class="row">
-        <span class="chip">{active.instrument === "guitar" ? "Guitar" : "Piano"}</span>
-        <span class="muted">Session {clock(active.segments.reduce((s, g) => s + segmentElapsed(g, now), 0))}</span>
+        <span class="inst {active.instrument}">{active.instrument === "guitar" ? "Guitar" : "Piano"}</span>
+        <span class="faint small tnum">Session {clock(sessionTotal)}</span>
       </div>
-      <div class="big">{clock(segmentElapsed(current, now))}</div>
-      <div class="what">{tagLabel(current.tag_ids)}{#if paused} <span class="muted">(paused)</span>{/if}</div>
+      <div class="what">{tagLabel(current.tag_ids)}{#if paused} <span class="faint">· paused</span>{/if}</div>
+      <div class="big" class:paused>{clock(segmentElapsed(current, now))}</div>
 
       <div class="row details">
-        <label class="row"><input type="checkbox" bind:checked={metronome} onchange={saveDetails} /> Metronome</label>
-        <label class="row">BPM <input class="bpm" type="number" min="20" max="400" bind:value={bpm} onchange={saveDetails} /></label>
-        <input class="notes" placeholder="Note for this part (e.g. what to work on next)" bind:value={notes} onchange={saveDetails} />
+        <label class="check"><input type="checkbox" bind:checked={metronome} onchange={saveDetails} /> Metronome</label>
+        <label class="row bpmfield"><input class="bpm" type="number" min="20" max="400" placeholder="—" bind:value={bpm} onchange={saveDetails} /><span class="faint small">BPM</span></label>
+        <input class="notes" placeholder="Note for this part, e.g. what to work on next" bind:value={notes} onchange={saveDetails} />
       </div>
 
       <div class="row controls">
-        <button onclick={() => run(paused ? api.timerResume : api.timerPause)}>{paused ? "Resume" : "Pause"}</button>
         <button class="primary" onclick={stop}>Stop and review</button>
+        <button onclick={() => run(paused ? api.timerResume : api.timerPause)}>{paused ? "Resume" : "Pause"}</button>
         <span class="spacer"></span>
         {#if confirmCancel}
-          <span class="muted">Discard this session?</span>
+          <span class="muted small">Discard this session?</span>
           <button class="danger" onclick={() => run(async () => { await api.timerCancel(); confirmCancel = false; })}>Discard</button>
           <button class="ghost" onclick={() => (confirmCancel = false)}>Keep</button>
         {:else}
           <button class="ghost" onclick={() => (confirmCancel = true)}>Discard…</button>
         {/if}
       </div>
-    </section>
 
-    <section class="card">
-      <h3>Switch to</h3>
-      <div class="row sw">
-        <TagPicker bind:selected={switchTags} instrument={active.instrument} placeholder="Next piece or technique" />
-        <span class="spacer"></span>
-        <button onclick={doSwitch}>Switch</button>
-        <button class="ghost" title="Change what the current part is tagged with" onclick={() => run(() => api.timerRetag(switchTags))}>Retag current</button>
+      <hr class="divider" />
+
+      <div class="switch">
+        <h3>Switch to</h3>
+        <div class="row sw">
+          <TagPicker bind:selected={switchTags} instrument={active.instrument} placeholder="Next piece or technique" />
+          <span class="spacer"></span>
+          <button disabled={!switchTags.length} onclick={doSwitch}>Switch</button>
+          <button class="ghost" disabled={!switchTags.length} title="Change what the current part is tagged with" onclick={() => run(() => api.timerRetag(switchTags))}>Retag current</button>
+        </div>
+        <RecentTags instrument={active.instrument} bind:selected={switchTags} exclude={current.tag_ids} limit={6} />
+        <p class="faint small">Press <span class="kbd">{fmtHotkey(hotkey)}</span> in any app to switch without opening this window.</p>
       </div>
-      <p class="muted small">Tip: press <span class="kbd">{fmtHotkey(hotkey)}</span> from any app to switch without opening this window.</p>
     </section>
 
     {#if active.segments.length > 1}
-      <section class="card">
+      <section class="parts">
         <h3>This session</h3>
         <table>
           <tbody>
             {#each active.segments as g, i}
-              <tr><td class="muted">{timeOfDay(g.started_at)}</td><td>{tagLabel(g.tag_ids)}{#if i === active.segments.length - 1} <span class="muted">· now</span>{/if}</td><td class="num">{clock(segmentElapsed(g, now))}</td></tr>
+              <tr class:now={i === active.segments.length - 1}>
+                <td class="faint tnum when">{timeOfDay(g.started_at)}</td>
+                <td>{tagLabel(g.tag_ids)}</td>
+                <td class="num">{clock(segmentElapsed(g, now))}</td>
+              </tr>
             {/each}
           </tbody>
         </table>
       </section>
     {/if}
   {:else if !t?.draft}
-    <section class="card start">
-      <h1>Start practicing</h1>
+    <section class="panel start">
       <div class="row">
+        <h2>What are you working on?</h2>
+        <span class="spacer"></span>
         <div class="seg">
-          <button class:on={instrument === "guitar"} onclick={() => (instrument = "guitar")}>Guitar</button>
-          <button class:on={instrument === "piano"} onclick={() => (instrument = "piano")}>Piano</button>
+          <button class:on={instrument === "guitar"} onclick={() => { instrument = "guitar"; startTags = []; }}><span class="dot guitar"></span>Guitar</button>
+          <button class:on={instrument === "piano"} onclick={() => { instrument = "piano"; startTags = []; }}><span class="dot piano"></span>Piano</button>
         </div>
       </div>
-      <TagPicker bind:selected={startTags} {instrument} placeholder="Piece or technique (optional)" />
-      <div class="row"><button class="primary" onclick={start}>Start timer</button></div>
-      <p class="muted">Or press <span class="kbd">{fmtHotkey(hotkey)}</span> from any app, or use the menu-bar icon.</p>
+      <TagPicker bind:selected={startTags} {instrument} wide placeholder="Search pieces and techniques (optional)" />
+      <RecentTags {instrument} bind:selected={startTags} />
+      <div class="row go">
+        <button class="primary big-btn" onclick={start}>Start timer</button>
+        <span class="faint small">or press <span class="kbd">{fmtHotkey(hotkey)}</span> in any app, or use the menu-bar icon</span>
+      </div>
     </section>
   {/if}
 
@@ -144,14 +178,21 @@
 </div>
 
 <style>
-  .page { display: flex; flex-direction: column; gap: 14px; max-width: 820px; }
-  .running { display: flex; flex-direction: column; gap: 12px; }
-  .big { font-size: 64px; font-weight: 300; font-variant-numeric: tabular-nums; letter-spacing: -1px; }
-  .what { font-size: 20px; font-weight: 600; }
-  .details { flex-wrap: wrap; }
-  .bpm { width: 76px; }
+  .page { max-width: 760px; }
+  .running { display: flex; flex-direction: column; gap: 14px; }
+  .what { font-size: 22px; font-weight: 650; letter-spacing: -0.01em; margin-top: 4px; }
+  .big { font-size: 76px; font-weight: 250; font-variant-numeric: tabular-nums; letter-spacing: -0.03em; line-height: 1; margin: -4px 0 4px; }
+  .big.paused { color: var(--faint); }
+  .details { flex-wrap: wrap; gap: 14px; }
+  .bpmfield { gap: 6px; }
+  .bpm { width: 64px; text-align: center; }
   .notes { flex: 1; min-width: 220px; }
-  .sw { margin-top: 8px; }
-  .small { font-size: 12px; margin: 10px 0 0; }
-  .start { display: flex; flex-direction: column; gap: 14px; }
+  .switch { display: flex; flex-direction: column; gap: 12px; }
+  .parts { display: flex; flex-direction: column; gap: 8px; }
+  .when { width: 90px; }
+  tr.now td { color: var(--text); font-weight: 600; }
+  .start { display: flex; flex-direction: column; gap: 18px; }
+  .go { gap: 14px; margin-top: 2px; }
+  .big-btn { height: 36px; padding: 0 18px; font-size: 14px; }
+  .seg .dot { margin-right: 6px; }
 </style>

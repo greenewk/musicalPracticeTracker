@@ -6,7 +6,7 @@ use chrono::{DateTime, FixedOffset, Local};
 use practice_core::andante::{self, ImportReport, MergeSuggestion};
 use practice_core::journal::{self, AttributeView, JournalQuery, SessionView, TagSummary};
 use practice_core::sessions::{self, NewSegment, NewSession};
-use practice_core::stats::{self, Filter, Total};
+use practice_core::stats::{self, Filter, Summary, Total};
 use practice_core::tags::{self, TagKind};
 use practice_core::timer::{self, ActiveSession, Draft, Gap};
 use practice_core::{settings, Instrument};
@@ -393,7 +393,29 @@ pub fn stats(
     to: Option<String>,
     instrument_name: Option<String>,
 ) -> R<Vec<Total>> {
-    let f = Filter {
+    let f = filter(from, to, instrument_name)?;
+    let db = state.db.lock().unwrap();
+    if group_by.eq_ignore_ascii_case("tag") {
+        stats::by_tag(&db, &f).map_err(err)
+    } else {
+        stats::by_attribute(&db, &group_by, &f).map_err(err)
+    }
+}
+
+/// Total time, sessions and days for a range.
+#[tauri::command]
+pub fn stats_summary(
+    state: State<AppState>,
+    from: Option<String>,
+    to: Option<String>,
+    instrument_name: Option<String>,
+) -> R<Summary> {
+    let f = filter(from, to, instrument_name)?;
+    stats::summary(&state.db.lock().unwrap(), &f).map_err(err)
+}
+
+fn filter(from: Option<String>, to: Option<String>, instrument_name: Option<String>) -> R<Filter> {
+    Ok(Filter {
         instrument: opt_instrument(instrument_name)?,
         from: from
             .filter(|s| !s.is_empty())
@@ -403,13 +425,7 @@ pub fn stats(
             .filter(|s| !s.is_empty())
             .map(|s| parse_time(&s))
             .transpose()?,
-    };
-    let db = state.db.lock().unwrap();
-    if group_by.eq_ignore_ascii_case("tag") {
-        stats::by_tag(&db, &f).map_err(err)
-    } else {
-        stats::by_attribute(&db, &group_by, &f).map_err(err)
-    }
+    })
 }
 
 // ---------- Andante import ----------

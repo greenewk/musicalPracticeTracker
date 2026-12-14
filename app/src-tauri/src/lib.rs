@@ -133,6 +133,7 @@ pub fn run() {
             commands::session_replace,
             commands::session_delete,
             commands::stats,
+            commands::stats_summary,
             commands::import_preview,
             commands::import_commit,
             commands::export_data,

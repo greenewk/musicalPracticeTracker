@@ -32,11 +32,11 @@
 </script>
 
 <div class="page">
-  <h1>Review session</h1>
+  <div class="page-head"><h1>Review session</h1></div>
   {#if draft}
-    <p class="muted">Check what you covered. Split or retag parts if you switched without logging it.</p>
+    <p class="muted">Check what you covered. Split or retag parts if you switched without logging it. Type durations as minutes:seconds.</p>
     <SessionEditor bind:draft />
-    {#if untagged}<p class="warn">{untagged} part{untagged > 1 ? "s are" : " is"} untagged and will show as Untagged in stats.</p>{/if}
+    {#if untagged}<p class="faint small">{untagged} part{untagged > 1 ? "s are" : " is"} untagged and will show as Untagged in stats.</p>{/if}
     <div class="row">
       <button class="primary" onclick={save}>Save session</button>
       <span class="spacer"></span>
@@ -55,6 +55,4 @@
 </div>
 
 <style>
-  .page { display: flex; flex-direction: column; gap: 14px; max-width: 900px; }
-  .warn { color: var(--warn); margin: 0; }
 </style>

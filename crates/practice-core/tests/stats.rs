@@ -278,3 +278,44 @@ fn edit_and_delete_session() {
         .unwrap();
     assert_eq!(n, 0, "segments cascade");
 }
+
+#[test]
+fn summary_counts_time_sessions_and_days() {
+    use practice_core::stats::summary;
+    let mut conn = open_in_memory().unwrap();
+    let a =
+        get_or_create_tag(&conn, "Slow Drag", Some(Instrument::Guitar), TagKind::Piece).unwrap();
+    let new = |start: &str, mins: Vec<i64>| NewSession {
+        instrument: Instrument::Guitar,
+        notes: None,
+        segments: mins
+            .iter()
+            .scan(t(start), |at, m| {
+                let s = NewSegment {
+                    started_at: *at,
+                    ..seg(start, *m, vec![a.clone()])
+                };
+                *at += chrono::Duration::minutes(*m);
+                Some(NewSegment { ended_at: *at, ..s })
+            })
+            .collect(),
+    };
+    add_session(&mut conn, &new("2026-03-01T09:00:00-05:00", vec![10, 20])).unwrap();
+    add_session(&mut conn, &new("2026-03-01T15:00:00-05:00", vec![30])).unwrap();
+    add_session(&mut conn, &new("2026-03-02T09:00:00-05:00", vec![15])).unwrap();
+
+    let all = summary(&conn, &Filter::default()).unwrap();
+    assert_eq!(all.seconds, 75.0 * 60.0);
+    assert_eq!(all.sessions, 3);
+    assert_eq!(all.days, 2);
+
+    let day2 = summary(
+        &conn,
+        &Filter {
+            from: Some(t("2026-03-02T00:00:00-05:00")),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!((day2.sessions, day2.days), (1, 1));
+}
