@@ -20,6 +20,8 @@
   let focusInstrument = $state<Instrument | null>(initial.focus ? initial.focus.instrument : initial.instrument);
   let name = $state(initial.focus?.name ?? "");
   let items = $state<string[]>(initial.focus ? [...initial.focus.item_ids] : []);
+  let savedItems = $state<string[]>(initial.focus ? [...initial.focus.item_ids] : []);
+  let confirmDiscard = $state(false);
   let adding = $state<string[]>([]);
   let stage = $state<"edit" | "confirm" | "finished">("edit");
   let finishedName = $state("");
@@ -65,10 +67,23 @@
     }
   }
 
+  const dirty = $derived(
+    name.trim() !== originalName.trim() ||
+      items.length !== savedItems.length ||
+      items.some((id, i) => id !== savedItems[i]),
+  );
+
+  // Writes pending name and item edits to an existing focus.
+  async function persist(id: string) {
+    if (name.trim() !== originalName) await api.focusRename(id, name);
+    await api.focusSetItems(id, items);
+    originalName = name.trim();
+    savedItems = [...items];
+  }
+
   const save = () => act(async () => {
     if (focusId) {
-      if (name.trim() !== originalName) await api.focusRename(focusId, name);
-      await api.focusSetItems(focusId, items);
+      await persist(focusId);
     } else {
       await api.focusCreate(name, focusInstrument, items);
     }
@@ -77,6 +92,7 @@
 
   const finish = () => act(async () => {
     if (!focusId) return;
+    await persist(focusId);
     await api.focusFinish(focusId);
     finishedName = originalName;
     stage = "finished";
@@ -89,12 +105,15 @@
     focusInstrument = instrument;
     name = "";
     items = [];
+    savedItems = [];
     stage = "edit";
   }
 
   function onKey(e: KeyboardEvent) {
     // Escape in the tag picker closes its list, not the sheet.
-    if (e.key === "Escape" && !(e.target as HTMLElement | null)?.closest?.(".picker")) onclose();
+    if (e.key !== "Escape" || (e.target as HTMLElement | null)?.closest?.(".picker")) return;
+    if (stage !== "finished" && dirty && !confirmDiscard) confirmDiscard = true;
+    else onclose();
   }
   const instLabel = (i: Instrument | null) => (i === "guitar" ? "Guitar" : i === "piano" ? "Piano" : "Guitar and piano");
 </script>
@@ -144,6 +163,14 @@
       </div>
 
       {#if error}<p class="error small">{error}</p>{/if}
+
+      {#if confirmDiscard}
+        <div class="row discard">
+          <span class="muted small">Discard your changes?</span>
+          <button onclick={onclose}>Discard</button>
+          <button class="ghost" onclick={() => (confirmDiscard = false)}>Keep editing</button>
+        </div>
+      {/if}
 
       <div class="row actions">
         {#if focusId}

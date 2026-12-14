@@ -15,6 +15,7 @@
   let view = $state<FocusView | null>(null);
   let nudges = $state<Nudges | null>(null);
   let loaded = $state(false);
+  let loadError = $state(false);
   let editing = $state(false);
 
   // Reload on instrument change and on every data-changed event (store.timer
@@ -27,9 +28,14 @@
         if (inst !== instrument) return;
         view = v;
         nudges = n;
+        loadError = false;
         loaded = true;
       })
-      .catch(() => {});
+      .catch(() => {
+        if (inst !== instrument) return;
+        loadError = true;
+        loaded = true;
+      });
   });
 
   function toggle(id: string) {
@@ -50,7 +56,13 @@
 
 {#if loaded}
   <section class="focus">
-    {#if view}
+    {#if loadError && !view}
+      <div class="head">
+        <span class="muted">Couldn't load the focus.</span>
+        <span class="spacer"></span>
+        <button onclick={() => (editing = true)}>Set a focus</button>
+      </div>
+    {:else if view}
       <div class="head">
         <h2 class="name">Focus: {view.focus.name}</h2>
         <span class="spacer"></span>

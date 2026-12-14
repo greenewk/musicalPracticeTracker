@@ -678,3 +678,52 @@ fn never_played_instrument_not_idle() {
     let n = nudges(&conn, Instrument::Guitar, ts(NOW)).unwrap();
     assert!(n.idle_instruments.is_empty());
 }
+
+#[test]
+fn deleting_never_played_focus_tag_drops_it_from_the_focus() {
+    let conn = open_in_memory().unwrap();
+    let (a, b) = (piece(&conn, "Alpha"), piece(&conn, "Beta"));
+    backdated_focus(&conn, &[a.clone(), b.clone()]);
+    assert!(!delete_or_archive(&conn, &a).unwrap());
+    let f = active_focus(&conn, Instrument::Guitar).unwrap().unwrap();
+    assert_eq!(f.item_ids, vec![b.clone()]);
+    let v = focus_view(&conn, Instrument::Guitar, ts(WEEK))
+        .unwrap()
+        .unwrap();
+    assert_eq!(v.items.len(), 1);
+    assert_eq!(v.items[0].tag_id, b);
+}
+
+#[test]
+fn focus_view_skips_archived_tags() {
+    let conn = open_in_memory().unwrap();
+    let (a, b) = (piece(&conn, "Alpha"), piece(&conn, "Beta"));
+    backdated_focus(&conn, &[a.clone(), b.clone()]);
+    practice_core::tags::set_archived(&conn, &a, true).unwrap();
+    let v = focus_view(&conn, Instrument::Guitar, ts(WEEK))
+        .unwrap()
+        .unwrap();
+    assert_eq!(v.items.len(), 1);
+    assert_eq!(v.items[0].tag_id, b);
+}
+
+#[test]
+fn create_focus_is_atomic() {
+    let conn = open_in_memory().unwrap();
+    let a = piece(&conn, "Alpha");
+    assert!(create_focus(&conn, "F", G, &[a.clone(), "no-such-tag".into()]).is_err());
+    assert!(active_focus(&conn, Instrument::Guitar).unwrap().is_none());
+    create_focus(&conn, "F", G, &[a]).unwrap();
+}
+
+#[test]
+fn merge_into_kept_tag_removed_from_focus_reactivates_it() {
+    let mut conn = open_in_memory().unwrap();
+    let (x, y, z) = (piece(&conn, "Ex"), piece(&conn, "Why"), piece(&conn, "Zed"));
+    let id = create_focus(&conn, "F", G, &[y.clone(), x.clone(), z.clone()]).unwrap();
+    // y leaves the focus (removed row), x stays.
+    set_focus_items(&mut conn, &id, &[x.clone(), z.clone()]).unwrap();
+    merge_tags(&mut conn, &y, &x).unwrap();
+    let f = active_focus(&conn, Instrument::Guitar).unwrap().unwrap();
+    assert_eq!(f.item_ids, vec![y, z]);
+}

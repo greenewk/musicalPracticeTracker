@@ -91,20 +91,22 @@ pub fn create_focus(
             "this instrument already has an active focus; finish it first".into(),
         ));
     }
+    let tx = conn.unchecked_transaction()?;
     let id = new_id();
     let now = now();
-    conn.execute(
+    tx.execute(
         "INSERT INTO focuses (id, name, instrument, started_at, created_at, updated_at)
          VALUES (?1, ?2, ?3, ?4, ?4, ?4)",
         params![id, name, instrument.map(|i| i.as_str()), now],
     )?;
     for (pos, tag_id) in tag_ids.iter().enumerate() {
-        conn.execute(
+        tx.execute(
             "INSERT OR IGNORE INTO focus_items (focus_id, tag_id, position, added_at)
              VALUES (?1, ?2, ?3, ?4)",
             params![id, tag_id, pos as i64, now],
         )?;
     }
+    tx.commit()?;
     Ok(id)
 }
 
@@ -257,11 +259,14 @@ pub fn focus_view(
     )?;
     let mut items = Vec::new();
     for tag_id in &focus.item_ids {
-        let (name, kind): (String, String) = conn.query_row(
-            "SELECT name, kind FROM tags WHERE id = ?1",
+        let (name, kind, archived): (String, String, bool) = conn.query_row(
+            "SELECT name, kind, archived FROM tags WHERE id = ?1",
             params![tag_id],
-            |r| Ok((r.get(0)?, r.get(1)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )?;
+        if archived {
+            continue;
+        }
         let (last_played, last_note) = tag_facts(conn, tag_id, instrument)?;
         items.push(FocusItemView {
             tag_id: tag_id.clone(),
@@ -391,9 +396,7 @@ pub fn nudges(
     while let Some(row) = rows.next()? {
         let tag_id: String = row.get(0)?;
         let started = parse_ts(&row.get::<_, String>(3)?)?;
-        let entry = per_tag
-            .entry(tag_id)
-            .or_insert_with(|| (row.get(1).unwrap_or_default(), 0, started));
+        let entry = per_tag.entry(tag_id).or_insert((row.get(1)?, 0, started));
         entry.1 += 1;
         if started > entry.2 {
             entry.2 = started;

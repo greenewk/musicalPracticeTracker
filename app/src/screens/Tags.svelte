@@ -101,7 +101,7 @@
     await run(async () => {
       const deleted = await api.tagDelete(id);
       if (deleted) selectedId = null;
-      else notice = "This tag is used in sessions, so it was archived instead of deleted.";
+      else notice = "This tag is used in sessions or a focus, so it was archived instead of deleted.";
     });
   }
 </script>

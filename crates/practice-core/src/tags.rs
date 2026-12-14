@@ -90,6 +90,19 @@ pub fn merge_tags(conn: &mut Connection, keep_id: &str, merge_id: &str) -> Resul
          SELECT ?1, attribute_value_id FROM tag_attribute_values WHERE tag_id = ?2",
         params![keep_id, merge_id],
     )?;
+    // Kept tag was dropped from a focus the merged tag is still active in:
+    // bring it back in the merged tag's place.
+    tx.execute(
+        "UPDATE focus_items
+         SET removed_at = NULL,
+             position = m.position,
+             added_at = m.added_at
+         FROM focus_items m
+         WHERE focus_items.tag_id = ?1 AND focus_items.removed_at IS NOT NULL
+           AND m.tag_id = ?2 AND m.focus_id = focus_items.focus_id
+           AND m.removed_at IS NULL",
+        params![keep_id, merge_id],
+    )?;
     tx.execute(
         "UPDATE OR IGNORE focus_items SET tag_id = ?1 WHERE tag_id = ?2",
         params![keep_id, merge_id],
@@ -261,6 +274,12 @@ pub fn delete_or_archive(conn: &Connection, tag_id: &str) -> Result<bool> {
         conn.execute("DELETE FROM tags WHERE id = ?1", params![tag_id])?;
         Ok(true)
     } else {
+        // A never-played tag in a focus: drop it from the focus too.
+        conn.execute(
+            "UPDATE focus_items SET removed_at = ?2 WHERE tag_id = ?1 AND removed_at IS NULL
+               AND NOT EXISTS (SELECT 1 FROM segment_tags WHERE tag_id = ?1)",
+            params![tag_id, now()],
+        )?;
         set_archived(conn, tag_id, true)?;
         Ok(false)
     }
