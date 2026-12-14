@@ -4,6 +4,7 @@
 use crate::{notify_changed, register_hotkey, show_main, AppState};
 use chrono::{DateTime, FixedOffset, Local};
 use practice_core::andante::{self, ImportReport, MergeSuggestion};
+use practice_core::focus::{self, Focus, FocusView, Nudges};
 use practice_core::journal::{self, AttributeView, JournalQuery, SessionView, TagSummary};
 use practice_core::sessions::{self, NewSegment, NewSession};
 use practice_core::stats::{self, Filter, Summary, Total};
@@ -542,4 +543,82 @@ pub fn switcher_hide(app: AppHandle) -> R<()> {
 pub fn main_show(app: AppHandle, route: Option<String>) -> R<()> {
     show_main(&app, route.as_deref());
     Ok(())
+}
+
+// ---------- Focus ----------
+
+#[derive(Serialize)]
+pub struct PastFocus {
+    focus: Focus,
+    seconds: f64,
+}
+
+#[tauri::command]
+pub fn focus_view(
+    state: State<AppState>,
+    instrument_name: String,
+    week_start: String,
+) -> R<Option<FocusView>> {
+    let inst = instrument(&instrument_name)?;
+    let week = parse_time(&week_start)?;
+    focus::focus_view(&state.db.lock().unwrap(), inst, week).map_err(err)
+}
+
+#[tauri::command]
+pub fn focus_nudges(state: State<AppState>, instrument_name: String) -> R<Nudges> {
+    let inst = instrument(&instrument_name)?;
+    focus::nudges(&state.db.lock().unwrap(), inst, now()).map_err(err)
+}
+
+#[tauri::command]
+pub fn focus_create(
+    app: AppHandle,
+    state: State<AppState>,
+    name: String,
+    instrument_name: Option<String>,
+    tag_ids: Vec<String>,
+) -> R<String> {
+    let inst = opt_instrument(instrument_name)?;
+    let id = focus::create_focus(&state.db.lock().unwrap(), &name, inst, &tag_ids).map_err(err)?;
+    notify_changed(&app);
+    Ok(id)
+}
+
+#[tauri::command]
+pub fn focus_rename(app: AppHandle, state: State<AppState>, id: String, name: String) -> R<()> {
+    focus::rename_focus(&state.db.lock().unwrap(), &id, &name).map_err(err)?;
+    notify_changed(&app);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn focus_set_items(
+    app: AppHandle,
+    state: State<AppState>,
+    id: String,
+    tag_ids: Vec<String>,
+) -> R<()> {
+    focus::set_focus_items(&mut state.db.lock().unwrap(), &id, &tag_ids).map_err(err)?;
+    notify_changed(&app);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn focus_finish(app: AppHandle, state: State<AppState>, id: String) -> R<()> {
+    focus::finish_focus(&state.db.lock().unwrap(), &id).map_err(err)?;
+    notify_changed(&app);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn focus_past(state: State<AppState>) -> R<Vec<PastFocus>> {
+    let conn = state.db.lock().unwrap();
+    focus::past_focuses(&conn)
+        .map_err(err)?
+        .into_iter()
+        .map(|f| {
+            let seconds = focus::focus_totals(&conn, &f.id).map_err(err)?;
+            Ok(PastFocus { focus: f, seconds })
+        })
+        .collect()
 }
