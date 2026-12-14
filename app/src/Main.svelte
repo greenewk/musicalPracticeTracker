@@ -62,7 +62,6 @@
 <style>
   .shell { display: flex; height: 100vh; }
   nav { width: 200px; flex-shrink: 0; padding: 0 10px 14px; display: flex; flex-direction: column; gap: 1px; background: var(--sidebar); border-right: 1px solid #000; }
-  :global(html.mac) nav { background: transparent; border-right-color: rgba(0, 0, 0, 0.5); }
   .titlebar { height: 44px; flex-shrink: 0; }
   :global(html:not(.mac)) .titlebar { height: 14px; }
   nav button { justify-content: flex-start; gap: 9px; height: 30px; border: 0; background: transparent; color: var(--muted); padding: 0 10px; font-size: 13.5px; }

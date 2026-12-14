@@ -2,7 +2,7 @@ import { mount } from "svelte";
 import "./app.css";
 import App from "./App.svelte";
 
-// The main window on macOS is transparent with a vibrancy sidebar.
+// On macOS the window buttons sit inside the sidebar, so it needs top room.
 if (/Mac/.test(navigator.platform) && !location.hash.startsWith("#/switcher")) {
   document.documentElement.classList.add("mac");
 }
