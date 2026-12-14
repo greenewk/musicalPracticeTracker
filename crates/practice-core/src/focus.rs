@@ -1,11 +1,12 @@
 //! Focuses: a named, ordered list of tags Greene is working on.
 
 use crate::db::{new_id, now, Error, Result};
-use crate::stats::{seconds_by_tag_id, segment_tag_ids, Filter};
+use crate::stats::{seconds_by_tag_id, segment_tag_ids, segments_with_tag_ids, Filter};
 use crate::Instrument;
 use chrono::{DateTime, FixedOffset};
 use rusqlite::{params, Connection, Row};
 use serde::Serialize;
+use std::collections::HashMap;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Focus {
@@ -117,19 +118,34 @@ pub fn rename_focus(conn: &Connection, id: &str, name: &str) -> Result<()> {
 }
 
 /// Replace the focus's items: order follows `tag_ids`; tags no longer listed
-/// are marked removed (history kept); re-added tags come back.
+/// are marked removed (history kept); re-added tags come back with a fresh
+/// `added_at` (one row per tag, so only the latest listing is remembered).
 pub fn set_focus_items(conn: &mut Connection, id: &str, tag_ids: &[String]) -> Result<()> {
     let tx = conn.transaction()?;
     let now = now();
+    let active: Vec<String> = {
+        let mut stmt = tx
+            .prepare("SELECT tag_id FROM focus_items WHERE focus_id = ?1 AND removed_at IS NULL")?;
+        let rows = stmt.query_map(params![id], |r| r.get(0))?;
+        rows.collect::<rusqlite::Result<_>>()?
+    };
     tx.execute(
         "UPDATE focus_items SET removed_at = ?2 WHERE focus_id = ?1 AND removed_at IS NULL",
         params![id, now],
     )?;
     for (pos, tag_id) in tag_ids.iter().enumerate() {
+        // Still listed: keep added_at. Removed earlier and back now: the row
+        // restarts (added_at = now), so only the latest listing counts.
+        let added_at = if active.contains(tag_id) {
+            None
+        } else {
+            Some(&now)
+        };
         let updated = tx.execute(
-            "UPDATE focus_items SET position = ?3, removed_at = NULL
+            "UPDATE focus_items
+             SET position = ?3, removed_at = NULL, added_at = COALESCE(?4, added_at)
              WHERE focus_id = ?1 AND tag_id = ?2",
-            params![id, tag_id, pos as i64],
+            params![id, tag_id, pos as i64, added_at],
         )?;
         if updated == 0 {
             tx.execute(
@@ -279,45 +295,50 @@ pub fn focus_view(
     }))
 }
 
-/// Seconds on the focus's items, counting each tag only while it was listed,
-/// between the focus's start and end (or now), on its instrument (both if none).
+/// When an item was listed: `(added_at, removed_at)`.
+type Window = (DateTime<FixedOffset>, Option<DateTime<FixedOffset>>);
+
+/// Seconds on the focus, between its start and end (or now), on its
+/// instrument (both if none). A segment counts once, in full, if any of its
+/// tags was listed when the segment started: `added_at <= started_at` and
+/// (not removed, or `started_at < removed_at`).
 pub fn focus_totals(conn: &Connection, focus_id: &str) -> Result<f64> {
     let (instrument, started, ended): (Option<String>, String, Option<String>) = conn.query_row(
         "SELECT instrument, started_at, ended_at FROM focuses WHERE id = ?1",
         params![focus_id],
         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
     )?;
-    let instrument = instrument.as_deref().and_then(Instrument::parse);
-    let start = parse_ts(&started)?;
-    let end = ended.as_deref().map(parse_ts).transpose()?;
     let mut stmt =
         conn.prepare("SELECT tag_id, added_at, removed_at FROM focus_items WHERE focus_id = ?1")?;
-    let items = stmt
-        .query_map(params![focus_id], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, Option<String>>(2)?,
-            ))
-        })?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    let mut total = 0.0;
-    for (tag_id, added, removed) in items {
-        let from = start.max(parse_ts(&added)?);
-        let mut to = end;
-        if let Some(r) = removed.as_deref() {
-            let r = parse_ts(r)?;
-            to = Some(to.map_or(r, |e| e.min(r)));
-        }
-        let by_id = seconds_by_tag_id(
-            conn,
-            &Filter {
-                instrument,
-                from: Some(from),
-                to,
-            },
-        )?;
-        total += by_id.get(&tag_id).copied().unwrap_or(0.0);
+    let mut windows: HashMap<String, Window> = HashMap::new();
+    let mut rows = stmt.query(params![focus_id])?;
+    while let Some(row) = rows.next()? {
+        let removed: Option<String> = row.get(2)?;
+        windows.insert(
+            row.get(0)?,
+            (
+                parse_ts(&row.get::<_, String>(1)?)?,
+                removed.as_deref().map(parse_ts).transpose()?,
+            ),
+        );
     }
-    Ok(total)
+    let segments = segments_with_tag_ids(
+        conn,
+        &Filter {
+            instrument: instrument.as_deref().and_then(Instrument::parse),
+            from: Some(parse_ts(&started)?),
+            to: ended.as_deref().map(parse_ts).transpose()?,
+        },
+    )?;
+    Ok(segments
+        .into_iter()
+        .filter(|(at, _, tags)| {
+            tags.iter().any(|t| {
+                windows.get(t).is_some_and(|(added, removed)| {
+                    *at >= *added && removed.is_none_or(|r| *at < r)
+                })
+            })
+        })
+        .map(|(_, seconds, _)| seconds)
+        .sum())
 }

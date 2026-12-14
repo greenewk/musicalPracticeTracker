@@ -41,6 +41,7 @@ struct SegTag {
 
 struct Seg {
     id: String,
+    started_at: DateTime<FixedOffset>,
     seconds: f64,
     tags: Vec<SegTag>,
 }
@@ -69,6 +70,7 @@ fn load_segments(conn: &Connection, f: &Filter) -> Result<Vec<Seg>> {
         }
         segs.push(Seg {
             id,
+            started_at: t,
             seconds: secs as f64,
             tags: vec![],
         });
@@ -181,6 +183,23 @@ pub fn segment_tag_ids(conn: &Connection, f: &Filter) -> Result<Vec<(f64, Vec<St
     Ok(load_segments(conn, f)?
         .into_iter()
         .map(|s| (s.seconds, s.tags.into_iter().map(|t| t.id).collect()))
+        .collect())
+}
+
+/// A segment's start, seconds and tag ids.
+pub type TimedSegment = (DateTime<FixedOffset>, f64, Vec<String>);
+
+/// Each filtered segment's start, seconds and the ids of all its tags.
+pub fn segments_with_tag_ids(conn: &Connection, f: &Filter) -> Result<Vec<TimedSegment>> {
+    Ok(load_segments(conn, f)?
+        .into_iter()
+        .map(|s| {
+            (
+                s.started_at,
+                s.seconds,
+                s.tags.into_iter().map(|t| t.id).collect(),
+            )
+        })
         .collect())
 }
 

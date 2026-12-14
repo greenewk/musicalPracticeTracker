@@ -369,3 +369,123 @@ fn focus_totals_counts_removed_items() {
     );
     assert_eq!(focus_totals(&conn, &id).unwrap(), 1800.0);
 }
+
+fn technique(conn: &Connection, name: &str) -> String {
+    get_or_create_tag(conn, name, G, TagKind::Technique).unwrap()
+}
+
+#[test]
+fn totals_count_a_segment_once_when_two_items_listed() {
+    let mut conn = open_in_memory().unwrap();
+    let (a, t) = (piece(&conn, "Alpha"), technique(&conn, "Alternate picking"));
+    let id = backdated_focus(&conn, &[a.clone(), t.clone()]);
+    play(
+        &mut conn,
+        Instrument::Guitar,
+        "2026-12-02T10:00:00+00:00",
+        20,
+        &[&a, &t],
+        None,
+    );
+    assert_eq!(focus_totals(&conn, &id).unwrap(), 1200.0);
+}
+
+#[test]
+fn totals_count_full_segment_with_unlisted_piece() {
+    let mut conn = open_in_memory().unwrap();
+    let (a, c) = (piece(&conn, "Alpha"), piece(&conn, "Gamma"));
+    let id = backdated_focus(&conn, std::slice::from_ref(&a));
+    play(
+        &mut conn,
+        Instrument::Guitar,
+        "2026-12-02T10:00:00+00:00",
+        30,
+        &[&a, &c],
+        None,
+    );
+    assert_eq!(focus_totals(&conn, &id).unwrap(), 1800.0);
+}
+
+#[test]
+fn totals_exclude_segment_before_item_added() {
+    let mut conn = open_in_memory().unwrap();
+    let a = piece(&conn, "Alpha");
+    let id = backdated_focus(&conn, std::slice::from_ref(&a));
+    conn.execute(
+        "UPDATE focus_items SET added_at = '2026-12-03T00:00:00+00:00' WHERE focus_id = ?1",
+        [&id],
+    )
+    .unwrap();
+    play(
+        &mut conn,
+        Instrument::Guitar,
+        "2026-12-02T10:00:00+00:00",
+        30,
+        &[&a],
+        None,
+    );
+    play(
+        &mut conn,
+        Instrument::Guitar,
+        "2026-12-03T00:00:00+00:00",
+        10,
+        &[&a],
+        None,
+    );
+    // Starting exactly at added_at counts; before it does not.
+    assert_eq!(focus_totals(&conn, &id).unwrap(), 600.0);
+}
+
+#[test]
+fn totals_exclude_segment_at_or_after_removal() {
+    let mut conn = open_in_memory().unwrap();
+    let a = piece(&conn, "Alpha");
+    let id = backdated_focus(&conn, std::slice::from_ref(&a));
+    conn.execute(
+        "UPDATE focus_items SET removed_at = '2026-12-03T10:00:00+00:00' WHERE focus_id = ?1",
+        [&id],
+    )
+    .unwrap();
+    for (start, min) in [
+        ("2026-12-03T09:00:00+00:00", 10),
+        ("2026-12-03T10:00:00+00:00", 20),
+        ("2026-12-03T11:00:00+00:00", 40),
+    ] {
+        play(&mut conn, Instrument::Guitar, start, min, &[&a], None);
+    }
+    // Only the segment that started before removal counts.
+    assert_eq!(focus_totals(&conn, &id).unwrap(), 600.0);
+}
+
+#[test]
+fn readding_an_item_starts_a_new_listed_window() {
+    // focus_items has one row per (focus, tag). Re-adding a removed tag resets
+    // that row: added_at becomes now and removed_at clears, so only the latest
+    // listing counts. Earlier listed time and the gap are both forgotten.
+    let mut conn = open_in_memory().unwrap();
+    let (a, b) = (piece(&conn, "Alpha"), piece(&conn, "Beta"));
+    let id = backdated_focus(&conn, &[a.clone(), b.clone()]);
+    play(
+        &mut conn,
+        Instrument::Guitar,
+        "2026-12-02T10:00:00+00:00",
+        30,
+        &[&b],
+        None,
+    );
+    let added = |conn: &Connection, tag: &str| -> String {
+        conn.query_row(
+            "SELECT added_at FROM focus_items WHERE focus_id = ?1 AND tag_id = ?2",
+            [&id, &tag.to_string()],
+            |r| r.get(0),
+        )
+        .unwrap()
+    };
+    // Keeping A listed while reordering does not touch its added_at.
+    set_focus_items(&mut conn, &id, std::slice::from_ref(&a)).unwrap();
+    assert_eq!(added(&conn, &a), "2026-12-01T00:00:00+00:00");
+    // Re-adding B starts a fresh window, so the old 30 minutes drop out.
+    set_focus_items(&mut conn, &id, &[a.clone(), b.clone()]).unwrap();
+    assert_ne!(added(&conn, &b), "2026-12-01T00:00:00+00:00");
+    assert_eq!(focus_totals(&conn, &id).unwrap(), 0.0);
+}
