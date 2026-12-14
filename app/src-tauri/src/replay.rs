@@ -144,6 +144,12 @@ fn encode(wav: &Path, dir: &Path, stem: &str) -> PathBuf {
     }
 }
 
+/// Show a word in the menu bar for a few seconds.
+pub fn flash(app: &AppHandle, text: &'static str) {
+    *app.state::<ListenState>().clip_flash.lock().unwrap() = Some((Instant::now(), text));
+    crate::tray::refresh_soon(app);
+}
+
 pub fn clips_dir(app: &AppHandle) -> Result<PathBuf, String> {
     let music = app
         .path()
@@ -232,10 +238,11 @@ pub fn save(app: &AppHandle) -> Result<(), String> {
         })();
         match result {
             Ok(path) => {
-                *app.state::<ListenState>().clip_saved_at.lock().unwrap() = Some(Instant::now());
+                flash(&app, "● Clip saved");
                 let _ = app.emit("clip-saved", path);
             }
             Err(e) => {
+                flash(&app, "Clip not saved");
                 let _ = app.emit("clip-failed", e);
             }
         }

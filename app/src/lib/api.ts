@@ -30,6 +30,8 @@ export interface ListenSettings {
   pause_after_seconds: number;
   sensitivity: Sensitivity;
   auto_resume: boolean;
+  replay_enabled: boolean;
+  replay_minutes: number;
 }
 export interface ListenReading {
   level_db: number;
@@ -97,6 +99,17 @@ export interface SessionView {
   source: string;
   duration_seconds: number;
   segments: SegmentView[];
+  clips: ClipView[];
+}
+export interface ClipView {
+  id: string;
+  instrument: Instrument;
+  started_at: string;
+  ended_at: string;
+  duration_seconds: number;
+  path: string;
+  session_id: string | null;
+  tags: { id: string; name: string; kind: string }[];
 }
 export interface AttributeView { id: string; name: string; values: string[] }
 export interface Total { label: string; seconds: number; share: number }
@@ -235,6 +248,12 @@ export const api = {
   listenSettingsGet: () => invoke<ListenSettings>("listen_settings_get"),
   listenSettingsSet: (settings: ListenSettings) => invoke<ListenSettings>("listen_settings_set", { settings }),
   listenStatus: () => invoke<ListenStatus>("listen_status"),
+  clipHotkeyGet: () => invoke<string>("clip_hotkey_get"),
+  clipHotkeySet: (accelerator: string) => invoke<void>("clip_hotkey_set", { accelerator }),
+  /** Saves in the background; the store shows the result. */
+  clipSave: () => invoke<void>("clip_save"),
+  clipsList: (tagId: string | null) => invoke<ClipView[]>("clips_list", { tagId }),
+  clipOpen: (id: string, reveal = false) => invoke<void>("clip_open", { id, reveal }),
   switcherHide: () => invoke<void>("switcher_hide"),
   mainShow: (route: string | null) => invoke<void>("main_show", { route }),
 };

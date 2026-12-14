@@ -13,6 +13,8 @@
   let instrument = $state<Instrument>((localStorage.getItem("instrument") as Instrument) ?? "guitar");
   let hotkey = $state("");
   api.hotkeyGet().then((h) => (hotkey = h));
+  let clipHotkey = $state("");
+  api.clipHotkeyGet().then((h) => (clipHotkey = h)).catch(() => {});
 
   const t = $derived(store.timer);
   const active = $derived(t?.active ?? null);
@@ -126,6 +128,9 @@
       <div class="row controls">
         <button class="primary" onclick={stop}>Stop and review</button>
         <button onclick={() => run(paused ? api.timerResume : api.timerPause)}>{paused ? "Resume" : "Pause"}</button>
+        {#if listen?.replay_enabled}
+          <button title="Or press {fmtHotkey(clipHotkey)} in any app" onclick={() => run(api.clipSave)}>Save last {listen.replay_minutes} min</button>
+        {/if}
         <span class="spacer"></span>
         {#if confirmCancel}
           <span class="muted small">Discard this session?</span>
@@ -135,14 +140,20 @@
           <button class="ghost" onclick={() => (confirmCancel = true)}>Discard…</button>
         {/if}
       </div>
-      {#if listen?.enabled}
+      {#if store.clipNotice}
+        <p class="small" class:error={!store.clipNotice.ok} class:muted={store.clipNotice.ok}>{store.clipNotice.text}</p>
+      {/if}
+      {#if listen?.enabled || listen?.replay_enabled}
         <div class="mic faint small">
           {#if mic?.error}
             <span class="error">{mic.error}</span>
           {:else if autoPaused}
             <span class="dot"></span>{listen.auto_resume ? "Resumes when you start playing again." : "Press Resume when you start again."}
           {:else if mic?.listening}
-            <span class="dot on"></span>Auto-pause after {Math.round(listen.pause_after_seconds / 60)} min of quiet
+            <span class="dot on"></span>{[
+              listen.enabled ? `Auto-pause after ${Math.round(listen.pause_after_seconds / 60)} min of quiet` : "",
+              listen.replay_enabled ? `keeping the last ${listen.replay_minutes} min (${fmtHotkey(clipHotkey)} saves it)` : "",
+            ].filter(Boolean).join(" · ").replace(/^./, (c) => c.toUpperCase())}
           {:else if !paused}
             <span class="dot"></span>Starting the microphone…
           {/if}

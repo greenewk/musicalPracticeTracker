@@ -3,6 +3,6 @@
 <plist version="1.0">
 <dict>
   <key>NSMicrophoneUsageDescription</key>
-  <string>Practice Tracker listens for when you stop playing so it can pause the timer. It only measures loudness; no audio is recorded or saved.</string>
+  <string>During a session, Practice Tracker listens so it can pause the timer when you stop playing, and keeps the last few minutes in memory so you can save a clip. Nothing is saved unless you save a clip.</string>
 </dict>
 </plist>

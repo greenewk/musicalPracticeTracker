@@ -9,7 +9,16 @@ export const store = $state({
   skew: 0,
   tick: Date.now(),
   error: "" as string,
+  /** Result of the last clip save, shown briefly. */
+  clipNotice: null as { ok: boolean; text: string } | null,
 });
+
+let clipTimer: ReturnType<typeof setTimeout> | undefined;
+function showClip(ok: boolean, text: string) {
+  store.clipNotice = { ok, text };
+  clearTimeout(clipTimer);
+  clipTimer = setTimeout(() => (store.clipNotice = null), ok ? 5000 : 8000);
+}
 
 let started = false;
 
@@ -29,6 +38,8 @@ export function startStore() {
   started = true;
   refresh();
   listen("state-changed", () => refresh());
+  listen<string>("clip-saved", (e) => showClip(true, `Saved ${e.payload.split("/").pop()}`));
+  listen<string>("clip-failed", (e) => showClip(false, e.payload));
   setInterval(() => (store.tick = Date.now()), 1000);
 }
 

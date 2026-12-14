@@ -37,8 +37,8 @@ pub struct ListenState {
     pub status: Mutex<ListenStatus>,
     /// The last few minutes, while a session runs with replay on.
     pub replay: Arc<Mutex<Option<Replay>>>,
-    /// When a clip was last saved, for a moment of feedback in the menu bar.
-    pub clip_saved_at: Mutex<Option<Instant>>,
+    /// A moment of feedback in the menu bar after saving a clip (or failing).
+    pub clip_flash: Mutex<Option<(Instant, &'static str)>>,
 }
 
 impl ListenState {
@@ -47,7 +47,7 @@ impl ListenState {
             settings: Mutex::new(settings),
             status: Mutex::new(ListenStatus::default()),
             replay: Arc::new(Mutex::new(None)),
-            clip_saved_at: Mutex::new(None),
+            clip_flash: Mutex::new(None),
         }
     }
 }

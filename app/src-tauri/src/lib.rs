@@ -76,6 +76,7 @@ pub fn register_hotkeys(app: &tauri::AppHandle, switcher: &str, clip: &str) -> R
 /// Save the last few minutes, telling the user if it can't.
 pub fn save_clip(app: &tauri::AppHandle) {
     if let Err(e) = replay::save(app) {
+        replay::flash(app, "Clip not saved");
         let _ = app.emit("clip-failed", e);
     }
 }
