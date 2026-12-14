@@ -1,7 +1,9 @@
 //! Focuses: a named, ordered list of tags Greene is working on.
 
 use crate::db::{new_id, now, Error, Result};
+use crate::stats::{seconds_by_tag_id, segment_tag_ids, Filter};
 use crate::Instrument;
+use chrono::{DateTime, FixedOffset};
 use rusqlite::{params, Connection, Row};
 use serde::Serialize;
 
@@ -159,4 +161,163 @@ pub fn past_focuses(conn: &Connection) -> Result<Vec<Focus>> {
     let sql =
         format!("SELECT {COLUMNS} FROM focuses WHERE ended_at IS NOT NULL ORDER BY ended_at DESC");
     query(conn, &sql, &[])
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct FocusItemView {
+    pub tag_id: String,
+    pub name: String,
+    pub kind: String,
+    pub last_played: Option<String>,
+    pub seconds_in_focus: f64,
+    pub last_note: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct FocusView {
+    pub focus: Focus,
+    /// In Greene's order.
+    pub items: Vec<FocusItemView>,
+    pub week_focus_seconds: f64,
+    pub week_other_seconds: f64,
+}
+
+fn parse_ts(s: &str) -> Result<DateTime<FixedOffset>> {
+    DateTime::parse_from_rfc3339(s).map_err(|e| Error::Invalid(format!("bad timestamp {s}: {e}")))
+}
+
+/// Latest segment start and latest non-blank note (first line) for a tag on an instrument.
+fn tag_facts(
+    conn: &Connection,
+    tag_id: &str,
+    instrument: Instrument,
+) -> Result<(Option<String>, Option<String>)> {
+    let mut stmt = conn.prepare(
+        "SELECT g.started_at, g.notes FROM segments g
+         JOIN sessions s ON s.id = g.session_id
+         JOIN segment_tags st ON st.segment_id = g.id
+         WHERE st.tag_id = ?1 AND s.instrument = ?2
+         ORDER BY julianday(g.started_at) DESC",
+    )?;
+    let mut rows = stmt.query(params![tag_id, instrument.as_str()])?;
+    let (mut last_played, mut last_note) = (None, None);
+    while let Some(row) = rows.next()? {
+        if last_played.is_none() {
+            last_played = Some(row.get::<_, String>(0)?);
+        }
+        if last_note.is_none() {
+            let notes: Option<String> = row.get(1)?;
+            last_note = notes
+                .as_deref()
+                .map(str::trim)
+                .and_then(|n| n.lines().next())
+                .filter(|l| !l.is_empty())
+                .map(str::to_string);
+        }
+        if last_played.is_some() && last_note.is_some() {
+            break;
+        }
+    }
+    Ok((last_played, last_note))
+}
+
+/// The active focus for this instrument with plain facts per item, in order,
+/// and the week split (segments touching a current item vs. everything else).
+pub fn focus_view(
+    conn: &Connection,
+    instrument: Instrument,
+    week_start: DateTime<FixedOffset>,
+) -> Result<Option<FocusView>> {
+    let Some(focus) = active_focus(conn, instrument)? else {
+        return Ok(None);
+    };
+    let secs = seconds_by_tag_id(
+        conn,
+        &Filter {
+            instrument: Some(instrument),
+            from: Some(parse_ts(&focus.started_at)?),
+            to: focus.ended_at.as_deref().map(parse_ts).transpose()?,
+        },
+    )?;
+    let mut items = Vec::new();
+    for tag_id in &focus.item_ids {
+        let (name, kind): (String, String) = conn.query_row(
+            "SELECT name, kind FROM tags WHERE id = ?1",
+            params![tag_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        let (last_played, last_note) = tag_facts(conn, tag_id, instrument)?;
+        items.push(FocusItemView {
+            tag_id: tag_id.clone(),
+            name,
+            kind,
+            last_played,
+            seconds_in_focus: secs.get(tag_id).copied().unwrap_or(0.0),
+            last_note,
+        });
+    }
+    let (mut week_focus_seconds, mut week_other_seconds) = (0.0, 0.0);
+    for (seconds, tags) in segment_tag_ids(
+        conn,
+        &Filter {
+            instrument: Some(instrument),
+            from: Some(week_start),
+            to: None,
+        },
+    )? {
+        if tags.iter().any(|t| focus.item_ids.contains(t)) {
+            week_focus_seconds += seconds;
+        } else {
+            week_other_seconds += seconds;
+        }
+    }
+    Ok(Some(FocusView {
+        focus,
+        items,
+        week_focus_seconds,
+        week_other_seconds,
+    }))
+}
+
+/// Seconds on the focus's items, counting each tag only while it was listed,
+/// between the focus's start and end (or now), on its instrument (both if none).
+pub fn focus_totals(conn: &Connection, focus_id: &str) -> Result<f64> {
+    let (instrument, started, ended): (Option<String>, String, Option<String>) = conn.query_row(
+        "SELECT instrument, started_at, ended_at FROM focuses WHERE id = ?1",
+        params![focus_id],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )?;
+    let instrument = instrument.as_deref().and_then(Instrument::parse);
+    let start = parse_ts(&started)?;
+    let end = ended.as_deref().map(parse_ts).transpose()?;
+    let mut stmt =
+        conn.prepare("SELECT tag_id, added_at, removed_at FROM focus_items WHERE focus_id = ?1")?;
+    let items = stmt
+        .query_map(params![focus_id], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, Option<String>>(2)?,
+            ))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut total = 0.0;
+    for (tag_id, added, removed) in items {
+        let from = start.max(parse_ts(&added)?);
+        let mut to = end;
+        if let Some(r) = removed.as_deref() {
+            let r = parse_ts(r)?;
+            to = Some(to.map_or(r, |e| e.min(r)));
+        }
+        let by_id = seconds_by_tag_id(
+            conn,
+            &Filter {
+                instrument,
+                from: Some(from),
+                to,
+            },
+        )?;
+        total += by_id.get(&tag_id).copied().unwrap_or(0.0);
+    }
+    Ok(total)
 }

@@ -1,6 +1,9 @@
+use chrono::{DateTime, FixedOffset};
 use practice_core::focus::{
-    active_focus, create_focus, finish_focus, past_focuses, set_focus_items,
+    active_focus, create_focus, finish_focus, focus_totals, focus_view, past_focuses,
+    set_focus_items,
 };
+use practice_core::sessions::{add_session, NewSegment, NewSession};
 use practice_core::tags::{delete_or_archive, get_or_create_tag, merge_tags, TagKind};
 use practice_core::{open, open_in_memory, Error, Instrument};
 use rusqlite::Connection;
@@ -130,4 +133,239 @@ fn migrates_v1_database() {
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
     assert_eq!(v, 2);
+}
+
+fn ts(s: &str) -> DateTime<FixedOffset> {
+    DateTime::parse_from_rfc3339(s).unwrap()
+}
+
+fn play(
+    conn: &mut Connection,
+    inst: Instrument,
+    start: &str,
+    minutes: i64,
+    tags: &[&String],
+    notes: Option<&str>,
+) {
+    let st = ts(start);
+    add_session(
+        conn,
+        &NewSession {
+            instrument: inst,
+            notes: None,
+            segments: vec![NewSegment {
+                started_at: st,
+                ended_at: st + chrono::Duration::minutes(minutes),
+                duration_seconds: minutes * 60,
+                tag_ids: tags.iter().map(|t| (*t).clone()).collect(),
+                notes: notes.map(str::to_string),
+                metronome_used: false,
+                bpm: None,
+            }],
+        },
+    )
+    .unwrap();
+}
+
+/// Guitar focus over the given items, backdated to 2026-12-01.
+fn backdated_focus(conn: &Connection, items: &[String]) -> String {
+    let id = create_focus(conn, "Dec", G, items).unwrap();
+    conn.execute(
+        "UPDATE focuses SET started_at = '2026-12-01T00:00:00+00:00' WHERE id = ?1",
+        [&id],
+    )
+    .unwrap();
+    conn.execute(
+        "UPDATE focus_items SET added_at = '2026-12-01T00:00:00+00:00' WHERE focus_id = ?1",
+        [&id],
+    )
+    .unwrap();
+    id
+}
+
+const WEEK: &str = "2026-12-01T00:00:00+00:00";
+
+#[test]
+fn view_lists_items_in_order_with_facts() {
+    let mut conn = open_in_memory().unwrap();
+    let (a, b, c) = (
+        piece(&conn, "Alpha"),
+        piece(&conn, "Beta"),
+        piece(&conn, "Gamma"),
+    );
+    backdated_focus(&conn, &[a.clone(), b.clone()]);
+    play(
+        &mut conn,
+        Instrument::Guitar,
+        "2026-12-02T10:00:00+00:00",
+        30,
+        &[&a],
+        Some("fix bar 9"),
+    );
+    play(
+        &mut conn,
+        Instrument::Guitar,
+        "2026-12-05T10:00:00+00:00",
+        20,
+        &[&a, &b],
+        None,
+    );
+    play(
+        &mut conn,
+        Instrument::Guitar,
+        "2026-12-05T11:00:00+00:00",
+        15,
+        &[&c],
+        None,
+    );
+    let v = focus_view(&conn, Instrument::Guitar, ts(WEEK))
+        .unwrap()
+        .unwrap();
+    assert_eq!(v.items.len(), 2);
+    assert_eq!(v.items[0].name, "Alpha");
+    assert_eq!(v.items[0].kind, "piece");
+    assert_eq!(v.items[0].seconds_in_focus, 2400.0);
+    assert_eq!(v.items[0].last_note.as_deref(), Some("fix bar 9"));
+    assert_eq!(v.items[1].name, "Beta");
+    assert_eq!(v.items[1].seconds_in_focus, 600.0);
+    assert_eq!(v.week_focus_seconds, 3000.0);
+    assert_eq!(v.week_other_seconds, 900.0);
+}
+
+#[test]
+fn never_played_item() {
+    let conn = open_in_memory().unwrap();
+    let d = piece(&conn, "Delta");
+    create_focus(&conn, "F", G, &[d]).unwrap();
+    let v = focus_view(&conn, Instrument::Guitar, ts(WEEK))
+        .unwrap()
+        .unwrap();
+    assert_eq!(v.items[0].last_played, None);
+    assert_eq!(v.items[0].seconds_in_focus, 0.0);
+    assert_eq!(v.items[0].last_note, None);
+    assert!(focus_view(&conn, Instrument::Piano, ts(WEEK))
+        .unwrap()
+        .is_none());
+}
+
+#[test]
+fn blank_notes_skipped() {
+    let mut conn = open_in_memory().unwrap();
+    let a = piece(&conn, "Alpha");
+    backdated_focus(&conn, std::slice::from_ref(&a));
+    play(
+        &mut conn,
+        Instrument::Guitar,
+        "2026-12-02T10:00:00+00:00",
+        10,
+        &[&a],
+        Some("older real\nsecond line"),
+    );
+    play(
+        &mut conn,
+        Instrument::Guitar,
+        "2026-12-03T10:00:00+00:00",
+        10,
+        &[&a],
+        Some("   "),
+    );
+    let v = focus_view(&conn, Instrument::Guitar, ts(WEEK))
+        .unwrap()
+        .unwrap();
+    assert_eq!(v.items[0].last_note.as_deref(), Some("older real"));
+    assert_eq!(
+        v.items[0].last_played.as_deref(),
+        Some("2026-12-03T10:00:00+00:00")
+    );
+}
+
+#[test]
+fn other_instrument_ignored() {
+    let mut conn = open_in_memory().unwrap();
+    let a = get_or_create_tag(&conn, "Alpha", None, TagKind::Piece).unwrap();
+    backdated_focus(&conn, std::slice::from_ref(&a));
+    play(
+        &mut conn,
+        Instrument::Guitar,
+        "2026-12-02T10:00:00+00:00",
+        10,
+        &[&a],
+        None,
+    );
+    play(
+        &mut conn,
+        Instrument::Piano,
+        "2026-12-03T10:00:00+00:00",
+        60,
+        &[&a],
+        Some("piano note"),
+    );
+    let v = focus_view(&conn, Instrument::Guitar, ts(WEEK))
+        .unwrap()
+        .unwrap();
+    assert_eq!(v.items[0].seconds_in_focus, 600.0);
+    assert_eq!(v.items[0].last_note, None);
+    assert_eq!(v.week_focus_seconds, 600.0);
+}
+
+#[test]
+fn time_before_focus_start_excluded() {
+    let mut conn = open_in_memory().unwrap();
+    let a = piece(&conn, "Alpha");
+    backdated_focus(&conn, std::slice::from_ref(&a));
+    play(
+        &mut conn,
+        Instrument::Guitar,
+        "2026-11-20T10:00:00+00:00",
+        30,
+        &[&a],
+        None,
+    );
+    let v = focus_view(&conn, Instrument::Guitar, ts(WEEK))
+        .unwrap()
+        .unwrap();
+    assert_eq!(v.items[0].seconds_in_focus, 0.0);
+    assert_eq!(
+        v.items[0].last_played.as_deref(),
+        Some("2026-11-20T10:00:00+00:00")
+    );
+}
+
+#[test]
+fn focus_totals_counts_removed_items() {
+    let mut conn = open_in_memory().unwrap();
+    let (a, b) = (piece(&conn, "Alpha"), piece(&conn, "Beta"));
+    let id = backdated_focus(&conn, &[a.clone(), b.clone()]);
+    play(
+        &mut conn,
+        Instrument::Guitar,
+        "2026-12-02T10:00:00+00:00",
+        10,
+        &[&a],
+        None,
+    );
+    play(
+        &mut conn,
+        Instrument::Guitar,
+        "2026-12-02T11:00:00+00:00",
+        20,
+        &[&b],
+        None,
+    );
+    set_focus_items(&mut conn, &id, std::slice::from_ref(&a)).unwrap();
+    conn.execute(
+        "UPDATE focus_items SET removed_at = '2026-12-03T00:00:00+00:00' WHERE tag_id = ?1",
+        [&b],
+    )
+    .unwrap();
+    // Played after removal: not counted.
+    play(
+        &mut conn,
+        Instrument::Guitar,
+        "2026-12-04T10:00:00+00:00",
+        40,
+        &[&b],
+        None,
+    );
+    assert_eq!(focus_totals(&conn, &id).unwrap(), 1800.0);
 }
