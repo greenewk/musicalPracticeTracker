@@ -77,3 +77,21 @@ export function parseDuration(text: string): number | null {
   const n = parts.map(Number);
   return parts.length === 2 ? n[0] * 60 + n[1] : n[0] * 3600 + n[1] * 60 + n[2];
 }
+
+/** Midnight on this week's Monday, local time, as RFC 3339. */
+export function weekStartIso(now = new Date()): string {
+  const d = new Date(now);
+  d.setHours(0, 0, 0, 0);
+  d.setDate(d.getDate() - ((d.getDay() + 6) % 7));
+  return localIso(d);
+}
+
+/** "Nov 3", or "Nov 3, 2025" outside the current year. */
+export function shortDate(iso: string): string {
+  const d = new Date(iso);
+  return d.toLocaleDateString(undefined, {
+    month: "short",
+    day: "numeric",
+    year: d.getFullYear() === new Date().getFullYear() ? undefined : "numeric",
+  });
+}

@@ -1,9 +1,10 @@
 <script lang="ts">
   import { api, errorText, type Instrument, type ListenSettings, type ListenStatus, type Summary } from "../lib/api";
-  import { clock, localIso, minutes, timeOfDay } from "../lib/format";
+  import { clock, localIso, minutes, timeOfDay, weekStartIso } from "../lib/format";
   import { segmentElapsed, store, tagLabel } from "../lib/store.svelte";
   import TagPicker from "../components/TagPicker.svelte";
   import RecentTags from "../components/RecentTags.svelte";
+  import FocusPanel from "../components/FocusPanel.svelte";
 
   let { onReview }: { onReview: () => void } = $props();
 
@@ -39,10 +40,8 @@
     void store.timer;
     const d = new Date();
     d.setHours(0, 0, 0, 0);
-    const monday = new Date(d);
-    monday.setDate(d.getDate() - ((d.getDay() + 6) % 7));
     api.statsSummary(localIso(d), null, null).then((s) => (today = s)).catch(() => {});
-    api.statsSummary(localIso(monday), null, null).then((s) => (week = s)).catch(() => {});
+    api.statsSummary(weekStartIso(d), null, null).then((s) => (week = s)).catch(() => {});
   });
 
   let switchTags = $state<string[]>([]);
@@ -191,6 +190,7 @@
           <button class:on={instrument === "piano"} onclick={() => { instrument = "piano"; startTags = []; }}><span class="dot piano"></span>Piano</button>
         </div>
       </div>
+      <FocusPanel {instrument} bind:startTags />
       <TagPicker bind:selected={startTags} {instrument} wide placeholder="Search pieces and techniques (optional)" />
       <RecentTags {instrument} bind:selected={startTags} />
       <div class="row go">
