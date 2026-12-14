@@ -133,6 +133,43 @@ export interface TagPatch {
   archived?: boolean;
 }
 
+export interface Focus {
+  id: string;
+  name: string;
+  instrument: Instrument | null;
+  started_at: string;
+  ended_at: string | null;
+  item_ids: string[];
+}
+export interface FocusItemView {
+  tag_id: string;
+  name: string;
+  kind: string;
+  last_played: string | null;
+  seconds_in_focus: number;
+  last_note: string | null;
+}
+export interface FocusView {
+  focus: Focus;
+  items: FocusItemView[];
+  week_focus_seconds: number;
+  week_other_seconds: number;
+}
+export interface RustyTag {
+  tag_id: string;
+  name: string;
+  sessions: number;
+  last_played: string;
+}
+export interface Nudges {
+  rusty: RustyTag[];
+  idle_instruments: [Instrument, string | null][];
+}
+export interface PastFocus {
+  focus: Focus;
+  seconds: number;
+}
+
 export const api = {
   timerState: () => invoke<TimerState>("timer_state"),
   timerStart: (instrument: Instrument, tagIds: string[]) =>
@@ -158,6 +195,16 @@ export const api = {
     invoke<void>("tag_set_values", { id, attribute, values }),
   tagMerge: (keepId: string, mergeId: string) => invoke<void>("tag_merge", { keepId, mergeId }),
   tagDelete: (id: string) => invoke<boolean>("tag_delete", { id }),
+  focusView: (instrument: Instrument, weekStart: string) =>
+    invoke<FocusView | null>("focus_view", { instrumentName: instrument, weekStart }),
+  focusNudges: (instrument: Instrument) =>
+    invoke<Nudges>("focus_nudges", { instrumentName: instrument }),
+  focusCreate: (name: string, instrument: Instrument | null, tagIds: string[]) =>
+    invoke<string>("focus_create", { name, instrumentName: instrument, tagIds }),
+  focusRename: (id: string, name: string) => invoke<void>("focus_rename", { id, name }),
+  focusSetItems: (id: string, tagIds: string[]) => invoke<void>("focus_set_items", { id, tagIds }),
+  focusFinish: (id: string) => invoke<void>("focus_finish", { id }),
+  focusPast: () => invoke<PastFocus[]>("focus_past"),
   attributes: () => invoke<AttributeView[]>("attributes_list"),
   attributeCreate: (name: string) => invoke<string>("attribute_create", { name }),
 

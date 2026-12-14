@@ -41,6 +41,7 @@ struct SegTag {
 
 struct Seg {
     id: String,
+    started_at: DateTime<FixedOffset>,
     seconds: f64,
     tags: Vec<SegTag>,
 }
@@ -69,6 +70,7 @@ fn load_segments(conn: &Connection, f: &Filter) -> Result<Vec<Seg>> {
         }
         segs.push(Seg {
             id,
+            started_at: t,
             seconds: secs as f64,
             tags: vec![],
         });
@@ -142,19 +144,63 @@ pub fn by_tag(conn: &Connection, f: &Filter) -> Result<Vec<Total>> {
             *map.entry(UNTAGGED.into()).or_default() += seg.seconds;
             continue;
         }
-        let shares = primary_shares(seg);
-        for (t, share) in &shares {
-            *map.entry(t.name.clone()).or_default() += share;
-        }
-        for t in seg
-            .tags
-            .iter()
-            .filter(|t| !shares.iter().any(|(p, _)| p.id == t.id))
-        {
-            *map.entry(t.name.clone()).or_default() += seg.seconds;
-        }
+        for_each_tag_share(seg, |t, secs| {
+            *map.entry(t.name.clone()).or_default() += secs;
+        });
     }
     Ok(finish(map, total))
+}
+
+/// Calls `add` with the time each of a segment's tags gets: pieces split the
+/// segment evenly, other tags that ride along get the full segment time.
+fn for_each_tag_share(seg: &Seg, mut add: impl FnMut(&SegTag, f64)) {
+    let shares = primary_shares(seg);
+    for (t, share) in &shares {
+        add(t, *share);
+    }
+    for t in seg
+        .tags
+        .iter()
+        .filter(|t| !shares.iter().any(|(p, _)| p.id == t.id))
+    {
+        add(t, seg.seconds);
+    }
+}
+
+/// Same split rule as `by_tag`, keyed by tag id. Untagged time is left out.
+pub fn seconds_by_tag_id(conn: &Connection, f: &Filter) -> Result<HashMap<String, f64>> {
+    let mut map: HashMap<String, f64> = HashMap::new();
+    for seg in &load_segments(conn, f)? {
+        for_each_tag_share(seg, |t, secs| {
+            *map.entry(t.id.clone()).or_default() += secs;
+        });
+    }
+    Ok(map)
+}
+
+/// Each filtered segment's seconds and the ids of all its tags.
+pub fn segment_tag_ids(conn: &Connection, f: &Filter) -> Result<Vec<(f64, Vec<String>)>> {
+    Ok(load_segments(conn, f)?
+        .into_iter()
+        .map(|s| (s.seconds, s.tags.into_iter().map(|t| t.id).collect()))
+        .collect())
+}
+
+/// A segment's start, seconds and tag ids.
+pub type TimedSegment = (DateTime<FixedOffset>, f64, Vec<String>);
+
+/// Each filtered segment's start, seconds and the ids of all its tags.
+pub fn segments_with_tag_ids(conn: &Connection, f: &Filter) -> Result<Vec<TimedSegment>> {
+    Ok(load_segments(conn, f)?
+        .into_iter()
+        .map(|s| {
+            (
+                s.started_at,
+                s.seconds,
+                s.tags.into_iter().map(|t| t.id).collect(),
+            )
+        })
+        .collect())
 }
 
 /// Time grouped by the values of one attribute, e.g. "Artist" or "Key".

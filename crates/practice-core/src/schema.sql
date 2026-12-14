@@ -117,7 +117,27 @@ CREATE TABLE IF NOT EXISTS app_state (
     updated_at TEXT NOT NULL
 );
 
--- Saved recordings ("save the last few minutes"). The audio file lives on
+-- Schema v2: a named focus (a short, ordered list of tags to practise).
+CREATE TABLE IF NOT EXISTS focuses (
+    id         TEXT PRIMARY KEY,
+    name       TEXT NOT NULL,
+    instrument TEXT CHECK (instrument IS NULL OR instrument IN ('guitar','piano')),
+    started_at TEXT NOT NULL,
+    ended_at   TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS focus_items (
+    focus_id   TEXT NOT NULL REFERENCES focuses(id) ON DELETE CASCADE,
+    tag_id     TEXT NOT NULL REFERENCES tags(id) ON DELETE RESTRICT,
+    position   INTEGER NOT NULL,
+    added_at   TEXT NOT NULL,
+    removed_at TEXT,
+    PRIMARY KEY (focus_id, tag_id)
+);
+
+-- Schema v3: saved recordings ("save the last few minutes"). The audio file lives on
 -- disk; this links it to the session and the tags playing at the time.
 -- `pending` marks clips from the running session, linked when it's saved.
 CREATE TABLE IF NOT EXISTS clips (

@@ -7,6 +7,7 @@ pub mod andante;
 pub mod clips;
 pub mod db;
 pub mod export;
+pub mod focus;
 pub mod journal;
 pub mod listen;
 pub mod normalize;
