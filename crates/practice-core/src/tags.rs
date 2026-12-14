@@ -86,6 +86,11 @@ pub fn merge_tags(conn: &mut Connection, keep_id: &str, merge_id: &str) -> Resul
         params![merge_id],
     )?;
     tx.execute(
+        "INSERT OR IGNORE INTO clip_tags (clip_id, tag_id)
+         SELECT clip_id, ?1 FROM clip_tags WHERE tag_id = ?2",
+        params![keep_id, merge_id],
+    )?;
+    tx.execute(
         "INSERT OR IGNORE INTO tag_attribute_values (tag_id, attribute_value_id)
          SELECT ?1, attribute_value_id FROM tag_attribute_values WHERE tag_id = ?2",
         params![keep_id, merge_id],
@@ -244,7 +249,8 @@ pub fn set_tag_values(
 /// Returns true if deleted.
 pub fn delete_or_archive(conn: &Connection, tag_id: &str) -> Result<bool> {
     let used: i64 = conn.query_row(
-        "SELECT COUNT(*) FROM segment_tags WHERE tag_id = ?1",
+        "SELECT (SELECT COUNT(*) FROM segment_tags WHERE tag_id = ?1)
+              + (SELECT COUNT(*) FROM clip_tags WHERE tag_id = ?1)",
         params![tag_id],
         |r| r.get(0),
     )?;

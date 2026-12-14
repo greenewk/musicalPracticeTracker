@@ -116,3 +116,24 @@ CREATE TABLE IF NOT EXISTS app_state (
     value      TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
+
+-- Saved recordings ("save the last few minutes"). The audio file lives on
+-- disk; this links it to the session and the tags playing at the time.
+-- `pending` marks clips from the running session, linked when it's saved.
+CREATE TABLE IF NOT EXISTS clips (
+    id         TEXT PRIMARY KEY,
+    instrument TEXT NOT NULL CHECK (instrument IN ('guitar','piano')),
+    started_at TEXT NOT NULL,
+    ended_at   TEXT NOT NULL,
+    path       TEXT NOT NULL,
+    session_id TEXT REFERENCES sessions(id) ON DELETE SET NULL,
+    pending    INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS clip_tags (
+    clip_id TEXT NOT NULL REFERENCES clips(id) ON DELETE CASCADE,
+    tag_id  TEXT NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
+    PRIMARY KEY (clip_id, tag_id)
+);
+CREATE INDEX IF NOT EXISTS clips_session ON clips(session_id);

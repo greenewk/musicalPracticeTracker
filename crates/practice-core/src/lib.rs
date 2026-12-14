@@ -4,6 +4,7 @@
 //! built and tested without a GUI.
 
 pub mod andante;
+pub mod clips;
 pub mod db;
 pub mod export;
 pub mod journal;

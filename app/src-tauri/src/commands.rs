@@ -1,7 +1,7 @@
 //! Commands the web UI calls through `invoke`. Errors come back as strings
 //! the UI can show as they are.
 
-use crate::{notify_changed, register_hotkey, show_main, AppState};
+use crate::{notify_changed, register_hotkeys, show_main, AppState};
 use chrono::{DateTime, FixedOffset, Local};
 use practice_core::andante::{self, ImportReport, MergeSuggestion};
 use practice_core::journal::{self, AttributeView, JournalQuery, SessionView, TagSummary};
@@ -516,8 +516,9 @@ pub fn hotkey_get(state: State<AppState>) -> R<String> {
 #[tauri::command]
 pub fn hotkey_set(app: AppHandle, state: State<AppState>, accelerator: String) -> R<()> {
     let old = state.hotkey.lock().unwrap().clone();
-    if let Err(e) = register_hotkey(&app, &accelerator) {
-        let _ = register_hotkey(&app, &old);
+    let clip = state.clip_hotkey.lock().unwrap().clone();
+    if let Err(e) = register_hotkeys(&app, &accelerator, &clip) {
+        let _ = register_hotkeys(&app, &old, &clip);
         return Err(e);
     }
     settings::set(
@@ -568,4 +569,74 @@ pub fn listen_settings_set(
 #[tauri::command]
 pub fn listen_status(listen: State<crate::listen::ListenState>) -> crate::listen::ListenStatus {
     listen.status.lock().unwrap().clone()
+}
+
+// ---------- Clips ("save the last few minutes") ----------
+
+#[tauri::command]
+pub fn clip_hotkey_get(state: State<AppState>) -> String {
+    state.clip_hotkey.lock().unwrap().clone()
+}
+
+#[tauri::command]
+pub fn clip_hotkey_set(app: AppHandle, state: State<AppState>, accelerator: String) -> R<()> {
+    let old = state.clip_hotkey.lock().unwrap().clone();
+    let switcher = state.hotkey.lock().unwrap().clone();
+    if let Err(e) = register_hotkeys(&app, &switcher, &accelerator) {
+        let _ = register_hotkeys(&app, &switcher, &old);
+        return Err(e);
+    }
+    settings::set(
+        &state.db.lock().unwrap(),
+        practice_core::listen::CLIP_HOTKEY_KEY,
+        &accelerator,
+    )
+    .map_err(err)?;
+    *state.clip_hotkey.lock().unwrap() = accelerator;
+    Ok(())
+}
+
+/// Saves in the background; listen for "clip-saved" / "clip-failed".
+#[tauri::command]
+pub fn clip_save(app: AppHandle) -> R<()> {
+    crate::replay::save(&app)
+}
+
+#[tauri::command]
+pub fn clips_list(
+    state: State<AppState>,
+    tag_id: Option<String>,
+) -> R<Vec<practice_core::clips::ClipView>> {
+    practice_core::clips::list(
+        &state.db.lock().unwrap(),
+        &practice_core::clips::ClipQuery {
+            tag_id,
+            ..Default::default()
+        },
+    )
+    .map_err(err)
+}
+
+/// Play a clip in the default app, or show it in Finder.
+#[tauri::command]
+pub fn clip_open(state: State<AppState>, id: String, reveal: bool) -> R<()> {
+    let clip = practice_core::clips::list(
+        &state.db.lock().unwrap(),
+        &practice_core::clips::ClipQuery {
+            id: Some(id),
+            ..Default::default()
+        },
+    )
+    .map_err(err)?
+    .pop()
+    .ok_or("That clip is gone.")?;
+    if !std::path::Path::new(&clip.path).exists() {
+        return Err(format!("The file was moved or deleted: {}", clip.path));
+    }
+    let mut cmd = std::process::Command::new("/usr/bin/open");
+    if reveal {
+        cmd.arg("-R");
+    }
+    cmd.arg(&clip.path).status().map_err(err)?;
+    Ok(())
 }

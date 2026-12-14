@@ -3,6 +3,7 @@
 
 mod commands;
 mod listen;
+mod replay;
 mod tray;
 
 use practice_core::settings;
@@ -13,6 +14,8 @@ use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 pub struct AppState {
     pub db: Mutex<rusqlite::Connection>,
     pub hotkey: Mutex<String>,
+    /// Shortcut that saves the last few minutes as a clip.
+    pub clip_hotkey: Mutex<String>,
     /// Unattended time found after sleep or a crash, waiting for the user.
     pub pending_gap: Mutex<Option<practice_core::timer::Gap>>,
 }
@@ -49,14 +52,32 @@ pub fn notify_changed(app: &tauri::AppHandle) {
     tray::refresh(app);
 }
 
-pub fn register_hotkey(app: &tauri::AppHandle, accel: &str) -> Result<(), String> {
-    let shortcut: Shortcut = accel
+fn parse_shortcut(accel: &str) -> Result<Shortcut, String> {
+    accel
         .parse()
-        .map_err(|e| format!("Couldn't read shortcut \"{accel}\": {e}"))?;
+        .map_err(|e| format!("Couldn't read shortcut \"{accel}\": {e}"))
+}
+
+/// Register the switcher and save-clip shortcuts (replacing any before).
+pub fn register_hotkeys(app: &tauri::AppHandle, switcher: &str, clip: &str) -> Result<(), String> {
+    let a = parse_shortcut(switcher)?;
+    let b = parse_shortcut(clip)?;
+    if a.id() == b.id() {
+        return Err("The switcher and save-clip shortcuts must be different.".into());
+    }
     let gs = app.global_shortcut();
     let _ = gs.unregister_all();
-    gs.register(shortcut)
-        .map_err(|e| format!("Couldn't register \"{accel}\" (another app may use it): {e}"))
+    gs.register(a)
+        .map_err(|e| format!("Couldn't register \"{switcher}\" (another app may use it): {e}"))?;
+    gs.register(b)
+        .map_err(|e| format!("Couldn't register \"{clip}\" (another app may use it): {e}"))
+}
+
+/// Save the last few minutes, telling the user if it can't.
+pub fn save_clip(app: &tauri::AppHandle) {
+    if let Err(e) = replay::save(app) {
+        let _ = app.emit("clip-failed", e);
+    }
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -65,8 +86,16 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
-                .with_handler(|app, _shortcut, event| {
-                    if event.state() == ShortcutState::Pressed {
+                .with_handler(|app, shortcut, event| {
+                    if event.state() != ShortcutState::Pressed {
+                        return;
+                    }
+                    let clip = app
+                        .try_state::<AppState>()
+                        .and_then(|s| parse_shortcut(&s.clip_hotkey.lock().unwrap()).ok());
+                    if clip.is_some_and(|c| c.id() == shortcut.id()) {
+                        save_clip(app);
+                    } else {
                         toggle_switcher(app);
                     }
                 })
@@ -81,9 +110,14 @@ pub fn run() {
                 .ok()
                 .flatten()
                 .unwrap_or_else(|| settings::DEFAULT_HOTKEY.to_string());
+            let clip_hotkey = settings::get(&conn, practice_core::listen::CLIP_HOTKEY_KEY)
+                .ok()
+                .flatten()
+                .unwrap_or_else(|| practice_core::listen::DEFAULT_CLIP_HOTKEY.to_string());
             app.manage(AppState {
                 db: Mutex::new(conn),
                 hotkey: Mutex::new(hotkey.clone()),
+                clip_hotkey: Mutex::new(clip_hotkey.clone()),
                 pending_gap: Mutex::new(None),
             });
             let listen_settings = {
@@ -93,7 +127,7 @@ pub fn run() {
             };
             app.manage(listen::ListenState::new(listen_settings));
 
-            if let Err(e) = register_hotkey(app.handle(), &hotkey) {
+            if let Err(e) = register_hotkeys(app.handle(), &hotkey, &clip_hotkey) {
                 eprintln!("{e}");
             }
             tray::create(app.handle())?;
@@ -150,6 +184,11 @@ pub fn run() {
             commands::listen_settings_get,
             commands::listen_settings_set,
             commands::listen_status,
+            commands::clip_hotkey_get,
+            commands::clip_hotkey_set,
+            commands::clip_save,
+            commands::clips_list,
+            commands::clip_open,
             commands::switcher_hide,
             commands::main_show,
         ])

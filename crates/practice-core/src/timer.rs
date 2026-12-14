@@ -381,16 +381,19 @@ pub fn save_draft(conn: &mut Connection, draft: &Draft) -> Result<String> {
             .collect(),
     };
     let id = add_session(conn, &session)?;
+    crate::clips::link_pending(conn, &id)?;
     settings::delete(conn, DRAFT_KEY)?;
     Ok(id)
 }
 
 pub fn discard_draft(conn: &Connection) -> Result<()> {
+    crate::clips::release_pending(conn)?;
     settings::delete(conn, DRAFT_KEY)
 }
 
 /// Throw away a running session without saving it.
 pub fn cancel(conn: &Connection) -> Result<()> {
+    crate::clips::release_pending(conn)?;
     settings::delete(conn, ACTIVE_KEY)
 }
 
