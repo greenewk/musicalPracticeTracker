@@ -1,7 +1,7 @@
 <script lang="ts">
-  import { api, errorText, type AttributeView, type Instrument, type Summary, type Total } from "../lib/api";
+  import { api, errorText, type AttributeView, type Instrument, type PastFocus, type Summary, type Total } from "../lib/api";
   import { store } from "../lib/store.svelte";
-  import { hours, localIso } from "../lib/format";
+  import { hours, localIso, shortDate } from "../lib/format";
 
   type Range = "30d" | "year" | "lastyear" | "all" | "custom";
   let groupBy = $state("tag");
@@ -13,6 +13,12 @@
   let attributes = $state<AttributeView[]>([]);
   let error = $state("");
   api.attributes().then((a) => (attributes = a));
+
+  let past = $state<PastFocus[]>([]);
+  $effect(() => {
+    void store.timer; // refresh on data changes
+    api.focusPast().then((p) => (past = p)).catch(() => {});
+  });
 
   function bounds(): [string | null, string | null] {
     const now = new Date();
@@ -107,6 +113,23 @@
     </tbody>
   </table>
   {#if error}<p class="error">{error}</p>{/if}
+
+  {#if past.length}
+    <section class="past">
+      <h3>Past focuses</h3>
+      <table>
+        <tbody>
+          {#each past as p (p.focus.id)}
+            <tr>
+              <td><span class="dot {p.focus.instrument ?? "both"}"></span>{p.focus.name}</td>
+              <td class="muted nowrap tnum">{shortDate(p.focus.started_at)} – {shortDate(p.focus.ended_at ?? p.focus.started_at)}</td>
+              <td class="num">{hours(p.seconds)}</td>
+            </tr>
+          {/each}
+        </tbody>
+      </table>
+    </section>
+  {/if}
 </div>
 
 <style>
@@ -119,5 +142,9 @@
   .bar.piano { background: var(--piano); }
   .bar.both, .bar:not(.guitar):not(.piano):not(.generic) { background: var(--neutral-bar); }
   .bar.generic { background: var(--line-strong); }
+  .past { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
+  .past .dot { margin-right: 9px; vertical-align: 1px; }
+  .past td.muted { width: 200px; }
+  .past td.num { width: 90px; }
   tr.generic .lbl { color: var(--muted); font-style: italic; }
 </style>

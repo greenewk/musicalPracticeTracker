@@ -5,7 +5,7 @@
   // instead of starting a new one, Tab switches instrument, Esc closes.
   import { listen } from "@tauri-apps/api/event";
   import { api, errorText, type Instrument, type Kind, type TagSummary } from "./lib/api";
-  import { clock } from "./lib/format";
+  import { clock, weekStartIso } from "./lib/format";
   import { rank } from "./lib/fuzzy";
   import { refresh, segmentElapsed, store, tagLabel, tagName } from "./lib/store.svelte";
 
@@ -19,6 +19,16 @@
   const active = $derived(store.timer?.active ?? null);
   const instrument = $derived<Instrument>(active?.instrument ?? chosenInstrument);
 
+  // Items of the active focus for this instrument, in focus order.
+  let focusIds = $state<string[]>([]);
+  $effect(() => {
+    void store.timer;
+    const inst = instrument;
+    api.focusView(inst, weekStartIso())
+      .then((v) => { if (inst === instrument) focusIds = v?.focus.item_ids ?? []; })
+      .catch(() => (focusIds = []));
+  });
+
   type Item =
     | { type: "tag"; tag: TagSummary }
     | { type: "create"; name: string; kind: Kind };
@@ -28,9 +38,13 @@
       (t) => !t.archived && !chips.includes(t.id) && (t.instrument === null || t.instrument === instrument),
     );
     const q = query.trim();
+    // With no query: focus items first in focus order, then most-recent first.
     const ranked = q
       ? rank(q, pool, (t) => t.name)
-      : pool; // already most-recent first
+      : [
+          ...focusIds.flatMap((id) => pool.filter((t) => t.id === id)),
+          ...pool.filter((t) => !focusIds.includes(t.id)),
+        ];
     const out: Item[] = ranked.slice(0, 8).map((tag) => ({ type: "tag", tag }));
     const exact = store.tags.some(
       (t) => t.name.toLowerCase() === q.toLowerCase() && (t.instrument === null || t.instrument === instrument),
