@@ -3,6 +3,7 @@
 use crate::{notify_changed, show_main, toggle_switcher, AppState};
 use chrono::Local;
 use practice_core::timer::{self, ActiveSession};
+use practice_core::Instrument;
 use rusqlite::{params, Connection};
 use std::sync::Mutex;
 use std::time::Duration;
@@ -18,6 +19,8 @@ pub struct TrayItems {
     switch: MenuItem<Wry>,
     pause: MenuItem<Wry>,
     stop: MenuItem<Wry>,
+    start_guitar: MenuItem<Wry>,
+    start_piano: MenuItem<Wry>,
 }
 
 pub struct TrayState(pub Mutex<TrayItems>);
@@ -27,6 +30,20 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
     let switch = MenuItem::with_id(app, "switch", "Start practicing…", true, None::<&str>)?;
     let pause = MenuItem::with_id(app, "pause", "Pause", false, None::<&str>)?;
     let stop = MenuItem::with_id(app, "stop", "Stop and review", false, None::<&str>)?;
+    let start_guitar = MenuItem::with_id(
+        app,
+        "start_guitar",
+        "Start guitar, untagged",
+        true,
+        None::<&str>,
+    )?;
+    let start_piano = MenuItem::with_id(
+        app,
+        "start_piano",
+        "Start piano, untagged",
+        true,
+        None::<&str>,
+    )?;
     let journal = MenuItem::with_id(app, "journal", "Open journal", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit Practice Tracker", true, None::<&str>)?;
     let sep1 = PredefinedMenuItem::separator(app)?;
@@ -34,7 +51,16 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
     let menu = Menu::with_items(
         app,
         &[
-            &status, &sep1, &switch, &pause, &stop, &sep2, &journal, &quit,
+            &status,
+            &sep1,
+            &switch,
+            &start_guitar,
+            &start_piano,
+            &pause,
+            &stop,
+            &sep2,
+            &journal,
+            &quit,
         ],
     )?;
 
@@ -47,6 +73,15 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
             let state = app.state::<AppState>();
             match event.id().as_ref() {
                 "switch" => toggle_switcher(app),
+                "start_guitar" | "start_piano" => {
+                    let instrument = if event.id().as_ref() == "start_piano" {
+                        Instrument::Piano
+                    } else {
+                        Instrument::Guitar
+                    };
+                    let _ = timer::start(&state.db.lock().unwrap(), instrument, vec![], now);
+                    notify_changed(app);
+                }
                 "pause" => {
                     let db = state.db.lock().unwrap();
                     let paused = timer::active(&db).ok().flatten().map(|s| s.is_paused());
@@ -77,6 +112,8 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
         switch,
         pause,
         stop,
+        start_guitar,
+        start_piano,
     })));
     refresh(app);
     Ok(())
@@ -145,7 +182,14 @@ pub fn refresh(app: &AppHandle) {
                 );
                 (
                     Some(title),
-                    format!("{name} · {seg} (session {total})"),
+                    format!(
+                        "{name} · {seg} (session {total}){}",
+                        if s.auto_paused {
+                            " · paused, quiet"
+                        } else {
+                            ""
+                        }
+                    ),
                     p,
                     true,
                 )
@@ -169,6 +213,8 @@ pub fn refresh(app: &AppHandle) {
         .set_text(if paused { "Resume" } else { "Pause" });
     let _ = items.pause.set_enabled(running);
     let _ = items.stop.set_enabled(running);
+    let _ = items.start_guitar.set_enabled(!running);
+    let _ = items.start_piano.set_enabled(!running);
 }
 
 /// Tick once a second to keep the menu-bar clock current, and record a

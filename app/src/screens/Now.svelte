@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { api, errorText, type Instrument, type Summary } from "../lib/api";
+  import { api, errorText, type Instrument, type ListenSettings, type ListenStatus, type Summary } from "../lib/api";
   import { clock, localIso, minutes, timeOfDay, weekStartIso } from "../lib/format";
   import { segmentElapsed, store, tagLabel } from "../lib/store.svelte";
   import TagPicker from "../components/TagPicker.svelte";
@@ -19,6 +19,19 @@
   const current = $derived(active ? active.segments[active.segments.length - 1] : null);
   const now = $derived(store.tick + store.skew);
   const paused = $derived(!!current && !current.running_since);
+  const autoPaused = $derived(paused && !!active?.auto_paused);
+
+  // Auto-pause: what the mic is doing, checked once a second while a session runs.
+  let listen = $state<ListenSettings | null>(null);
+  let mic = $state<ListenStatus | null>(null);
+  api.listenSettingsGet().then((l) => (listen = l)).catch(() => {});
+  $effect(() => {
+    if (!active) return;
+    const poll = () => api.listenStatus().then((m) => (mic = m)).catch(() => {});
+    poll();
+    const id = setInterval(poll, 1000);
+    return () => clearInterval(id);
+  });
 
   // Today and this week, refreshed whenever the timer state changes.
   let today = $state<Summary | null>(null);
@@ -101,7 +114,7 @@
         <span class="inst {active.instrument}">{active.instrument === "guitar" ? "Guitar" : "Piano"}</span>
         <span class="faint small tnum">Session {clock(sessionTotal)}</span>
       </div>
-      <div class="what">{tagLabel(current.tag_ids)}{#if paused} <span class="faint">· paused</span>{/if}</div>
+      <div class="what">{tagLabel(current.tag_ids)}{#if autoPaused} <span class="faint">· paused, it went quiet</span>{:else if paused} <span class="faint">· paused</span>{/if}</div>
       <div class="big" class:paused>{clock(segmentElapsed(current, now))}</div>
 
       <div class="row details">
@@ -122,6 +135,19 @@
           <button class="ghost" onclick={() => (confirmCancel = true)}>Discard…</button>
         {/if}
       </div>
+      {#if listen?.enabled}
+        <div class="mic faint small">
+          {#if mic?.error}
+            <span class="error">{mic.error}</span>
+          {:else if autoPaused}
+            <span class="dot"></span>{listen.auto_resume ? "Resumes when you start playing again." : "Press Resume when you start again."}
+          {:else if mic?.listening}
+            <span class="dot on"></span>Auto-pause after {Math.round(listen.pause_after_seconds / 60)} min of quiet
+          {:else if !paused}
+            <span class="dot"></span>Starting the microphone…
+          {/if}
+        </div>
+      {/if}
 
       <hr class="divider" />
 
@@ -183,6 +209,9 @@
   .what { font-size: 22px; font-weight: 650; letter-spacing: -0.01em; margin-top: 4px; }
   .big { font-size: 76px; font-weight: 250; font-variant-numeric: tabular-nums; letter-spacing: -0.03em; line-height: 1; margin: -4px 0 4px; }
   .big.paused { color: var(--faint); }
+  .mic { display: flex; align-items: center; gap: 7px; min-height: 18px; }
+  .mic .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--faint); flex-shrink: 0; }
+  .mic .dot.on { background: var(--muted); box-shadow: 0 0 0 3px color-mix(in srgb, var(--muted) 25%, transparent); }
   .details { flex-wrap: wrap; gap: 14px; }
   .bpmfield { gap: 6px; }
   .bpm { width: 64px; text-align: center; }

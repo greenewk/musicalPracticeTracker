@@ -2,6 +2,7 @@
 //! web UI calls. All data logic lives in `practice-core`.
 
 mod commands;
+mod listen;
 mod tray;
 
 use practice_core::settings;
@@ -85,6 +86,12 @@ pub fn run() {
                 hotkey: Mutex::new(hotkey.clone()),
                 pending_gap: Mutex::new(None),
             });
+            let listen_settings = {
+                let st = app.state::<AppState>();
+                let db = st.db.lock().unwrap();
+                practice_core::listen::get_settings(&db).unwrap_or_default()
+            };
+            app.manage(listen::ListenState::new(listen_settings));
 
             if let Err(e) = register_hotkey(app.handle(), &hotkey) {
                 eprintln!("{e}");
@@ -92,6 +99,7 @@ pub fn run() {
             tray::create(app.handle())?;
             tray::check_gap_and_heartbeat(app.handle());
             tray::spawn_ticker(app.handle().clone());
+            listen::spawn(app.handle().clone());
             Ok(())
         })
         .on_window_event(|window, event| match event {
@@ -146,6 +154,9 @@ pub fn run() {
             commands::export_data,
             commands::hotkey_get,
             commands::hotkey_set,
+            commands::listen_settings_get,
+            commands::listen_settings_set,
+            commands::listen_status,
             commands::switcher_hide,
             commands::main_show,
         ])

@@ -8,6 +8,7 @@ pub mod db;
 pub mod export;
 pub mod focus;
 pub mod journal;
+pub mod listen;
 pub mod normalize;
 pub mod sessions;
 pub mod settings;

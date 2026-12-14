@@ -21,6 +21,27 @@ export interface ActiveSession {
   segments: ActiveSegment[];
   notes: string | null;
   last_heartbeat: string;
+  /** Paused by the microphone, not by hand. */
+  auto_paused?: boolean;
+}
+export type Sensitivity = "low" | "normal" | "high";
+export interface ListenSettings {
+  enabled: boolean;
+  pause_after_seconds: number;
+  sensitivity: Sensitivity;
+  auto_resume: boolean;
+}
+export interface ListenReading {
+  level_db: number;
+  floor_db: number;
+  threshold_db: number;
+  quiet_seconds: number;
+  playing: boolean;
+}
+export interface ListenStatus {
+  listening: boolean;
+  reading: ListenReading | null;
+  error: string | null;
 }
 export interface DraftSegment {
   tag_ids: string[];
@@ -211,6 +232,9 @@ export const api = {
 
   hotkeyGet: () => invoke<string>("hotkey_get"),
   hotkeySet: (accelerator: string) => invoke<void>("hotkey_set", { accelerator }),
+  listenSettingsGet: () => invoke<ListenSettings>("listen_settings_get"),
+  listenSettingsSet: (settings: ListenSettings) => invoke<ListenSettings>("listen_settings_set", { settings }),
+  listenStatus: () => invoke<ListenStatus>("listen_status"),
   switcherHide: () => invoke<void>("switcher_hide"),
   mainShow: (route: string | null) => invoke<void>("main_show", { route }),
 };
