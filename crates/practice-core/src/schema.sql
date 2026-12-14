@@ -116,3 +116,23 @@ CREATE TABLE IF NOT EXISTS app_state (
     value      TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
+
+-- Schema v2: a named focus (a short, ordered list of tags to practise).
+CREATE TABLE IF NOT EXISTS focuses (
+    id         TEXT PRIMARY KEY,
+    name       TEXT NOT NULL,
+    instrument TEXT CHECK (instrument IS NULL OR instrument IN ('guitar','piano')),
+    started_at TEXT NOT NULL,
+    ended_at   TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS focus_items (
+    focus_id   TEXT NOT NULL REFERENCES focuses(id) ON DELETE CASCADE,
+    tag_id     TEXT NOT NULL REFERENCES tags(id) ON DELETE RESTRICT,
+    position   INTEGER NOT NULL,
+    added_at   TEXT NOT NULL,
+    removed_at TEXT,
+    PRIMARY KEY (focus_id, tag_id)
+);

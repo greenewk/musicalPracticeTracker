@@ -6,6 +6,7 @@
 pub mod andante;
 pub mod db;
 pub mod export;
+pub mod focus;
 pub mod journal;
 pub mod normalize;
 pub mod sessions;
