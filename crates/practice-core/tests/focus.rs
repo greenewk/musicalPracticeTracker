@@ -1,7 +1,7 @@
 use chrono::{DateTime, FixedOffset};
 use practice_core::focus::{
-    active_focus, create_focus, finish_focus, focus_totals, focus_view, nudges, past_focuses,
-    set_focus_items,
+    active_focus, create_focus, finish_focus, focus_totals, focus_view, hide_rusty, nudges,
+    past_focuses, set_focus_items, unhide_rusty,
 };
 use practice_core::sessions::{add_session, NewSegment, NewSession};
 use practice_core::tags::{delete_or_archive, get_or_create_tag, merge_tags, TagKind};
@@ -726,4 +726,49 @@ fn merge_into_kept_tag_removed_from_focus_reactivates_it() {
     merge_tags(&mut conn, &y, &x).unwrap();
     let f = active_focus(&conn, Instrument::Guitar).unwrap().unwrap();
     assert_eq!(f.item_ids, vec![y, z]);
+}
+
+#[test]
+fn hidden_rusty_tags_drop_off_and_the_next_one_fills_in() {
+    let mut conn = open_in_memory().unwrap();
+    for (name, n) in [("Review", 20), ("A", 14), ("B", 12), ("C", 11)] {
+        let t = piece(&conn, name);
+        play_n(
+            &mut conn,
+            Instrument::Guitar,
+            &t,
+            n,
+            "2026-10-01T10:00:00+00:00",
+        );
+    }
+    assert_eq!(rusty_names(&conn), vec!["Review", "A", "B"]);
+
+    let review = get_or_create_tag(&conn, "Review", G, TagKind::Piece).unwrap();
+    hide_rusty(&conn, &review, None).unwrap();
+    assert_eq!(rusty_names(&conn), vec!["A", "B", "C"]);
+    let n = nudges(&conn, Instrument::Guitar, ts(NOW)).unwrap();
+    assert_eq!(n.hidden.len(), 1);
+    assert_eq!(n.hidden[0].name, "Review");
+    assert_eq!(n.hidden[0].until, None);
+
+    unhide_rusty(&conn, &review).unwrap();
+    assert_eq!(rusty_names(&conn), vec!["Review", "A", "B"]);
+}
+
+#[test]
+fn snoozed_rusty_tags_come_back_when_the_snooze_ends() {
+    let mut conn = open_in_memory().unwrap();
+    let a = piece(&conn, "A");
+    play_n(
+        &mut conn,
+        Instrument::Guitar,
+        &a,
+        10,
+        "2026-10-01T10:00:00+00:00",
+    );
+    hide_rusty(&conn, &a, Some(ts("2027-01-13T12:00:00+00:00"))).unwrap();
+    assert!(rusty_names(&conn).is_empty());
+    let later = nudges(&conn, Instrument::Guitar, ts("2027-01-14T12:00:00+00:00")).unwrap();
+    assert_eq!(later.rusty.len(), 1);
+    assert!(later.hidden.is_empty());
 }

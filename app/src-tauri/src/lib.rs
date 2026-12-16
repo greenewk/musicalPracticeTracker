@@ -135,6 +135,8 @@ pub fn run() {
             commands::tag_merge,
             commands::focus_view,
             commands::focus_nudges,
+            commands::rusty_hide,
+            commands::rusty_unhide,
             commands::focus_create,
             commands::focus_rename,
             commands::focus_set_items,

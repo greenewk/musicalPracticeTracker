@@ -570,6 +570,27 @@ pub fn focus_nudges(state: State<AppState>, instrument_name: String) -> R<Nudges
     focus::nudges(&state.db.lock().unwrap(), inst, now()).map_err(err)
 }
 
+/// Take a tag off "getting rusty": for `days` days, or for good when `None`.
+#[tauri::command]
+pub fn rusty_hide(
+    app: AppHandle,
+    state: State<AppState>,
+    tag_id: String,
+    days: Option<i64>,
+) -> R<()> {
+    let until = days.map(|d| now() + chrono::Duration::days(d));
+    focus::hide_rusty(&state.db.lock().unwrap(), &tag_id, until).map_err(err)?;
+    notify_changed(&app);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn rusty_unhide(app: AppHandle, state: State<AppState>, tag_id: String) -> R<()> {
+    focus::unhide_rusty(&state.db.lock().unwrap(), &tag_id).map_err(err)?;
+    notify_changed(&app);
+    Ok(())
+}
+
 #[tauri::command]
 pub fn focus_create(
     app: AppHandle,
