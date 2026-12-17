@@ -160,6 +160,16 @@ pub fn run() {
             commands::switcher_hide,
             commands::main_show,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running the app");
+        .build(tauri::generate_context!())
+        .expect("error while building the app")
+        .run(|app, event| {
+            // Closing the main window only hides it, so clicking the Dock icon
+            // (or opening the app again from Finder) has to bring it back.
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = event {
+                show_main(app, None);
+            }
+            #[cfg(not(target_os = "macos"))]
+            let _ = (app, event);
+        });
 }
