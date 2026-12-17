@@ -160,11 +160,16 @@ fn label(conn: &Connection, s: &ActiveSession) -> String {
     }
 }
 
+/// Most characters of the piece name shown next to the menu-bar clock.
+const MENU_BAR_NAME_CHARS: usize = 12;
+
 fn shorten(s: &str, max: usize) -> String {
+    let s = s.trim();
     if s.chars().count() <= max {
         s.to_string()
     } else {
-        format!("{}…", s.chars().take(max - 1).collect::<String>())
+        let cut: String = s.chars().take(max - 1).collect();
+        format!("{}…", cut.trim_end())
     }
 }
 
@@ -185,11 +190,13 @@ pub fn refresh(app: &AppHandle) {
                 let seg = clock(s.current().elapsed_seconds(now));
                 let total = clock(s.elapsed_seconds(now));
                 let p = s.is_paused();
+                // Keep the menu-bar title short: macOS drops a status item
+                // that doesn't fit beside the notch and the open app's menus.
+                // The full name is in the tooltip and the menu.
                 let title = format!(
-                    "{}{} {}",
+                    "{}{} {seg}",
                     if p { "⏸ " } else { "" },
-                    shorten(&name, 22),
-                    seg
+                    shorten(&name, MENU_BAR_NAME_CHARS)
                 );
                 (
                     Some(title),
