@@ -191,8 +191,7 @@
   .ritem { display: inline-flex; align-items: baseline; gap: 2px; }
   .choose { display: inline-flex; align-items: baseline; gap: 4px; }
   .choose > span:first-child { color: var(--text); }
-  .rusty button.x { opacity: 0; padding: 0 2px; color: var(--faint); }
-  .ritem:hover button.x, .rusty button.x:focus-visible { opacity: 1; }
+  .rusty button.x { padding: 0 2px; color: var(--faint); }
   .rusty button.x:hover:not(:disabled) { color: var(--text); text-decoration: none; }
   .hidden-list { margin-top: -4px; }
   .hidden-list .ritem { gap: 6px; }
