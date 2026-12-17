@@ -149,14 +149,6 @@ fn label(conn: &Connection, s: &ActiveSession) -> String {
     }
 }
 
-fn shorten(s: &str, max: usize) -> String {
-    if s.chars().count() <= max {
-        s.to_string()
-    } else {
-        format!("{}…", s.chars().take(max - 1).collect::<String>())
-    }
-}
-
 /// Update the tray title and menu from the current timer state.
 pub fn refresh(app: &AppHandle) {
     let Some(state) = app.try_state::<AppState>() else {
@@ -174,12 +166,11 @@ pub fn refresh(app: &AppHandle) {
                 let seg = clock(s.current().elapsed_seconds(now));
                 let total = clock(s.elapsed_seconds(now));
                 let p = s.is_paused();
-                let title = format!(
-                    "{}{} {}",
-                    if p { "⏸ " } else { "" },
-                    shorten(&name, 22),
-                    seg
-                );
+                // Only the clock goes in the menu bar. macOS drops a status
+                // item that doesn't fit beside the notch and the open app's
+                // menus, and a piece name made it too wide. The name is in the
+                // tooltip and the menu instead.
+                let title = format!("{}{seg}", if p { "⏸ " } else { "" });
                 (
                     Some(title),
                     format!(
