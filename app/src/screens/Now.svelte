@@ -5,6 +5,7 @@
   import TagPicker from "../components/TagPicker.svelte";
   import RecentTags from "../components/RecentTags.svelte";
   import FocusPanel from "../components/FocusPanel.svelte";
+  import AddSession from "../components/AddSession.svelte";
 
   let { onReview }: { onReview: () => void } = $props();
 
@@ -80,6 +81,18 @@
   const saveDetails = () => run(() => api.timerDetails(metronome, bpm ? Number(bpm) : null, notes || null));
   const doSwitch = () => run(async () => { await saveDetails(); await api.timerSwitch(switchTags); });
   const stop = () => run(async () => { await saveDetails(); await api.timerStop(); onReview(); });
+
+  // Adding a session by hand (forgot to start the timer).
+  let adding = $state(false);
+  let added = $state("");
+  function closeAdd(seconds: number | null) {
+    adding = false;
+    if (seconds !== null) {
+      startTags = [];
+      added = `Added a ${minutes(seconds)} session. Edit it any time in the Journal.`;
+      setTimeout(() => (added = ""), 6000);
+    }
+  }
 
   let confirmCancel = $state(false);
   function fmtHotkey(h: string) {
@@ -191,7 +204,10 @@
         </table>
       </section>
     {/if}
+  {:else if adding}
+    <AddSession {instrument} tagIds={startTags} onclose={closeAdd} />
   {:else if !t?.draft}
+    {#if added}<div class="banner"><span>{added}</span></div>{/if}
     <section class="panel start">
       <div class="row">
         <h2>What are you working on?</h2>
@@ -207,6 +223,8 @@
       <div class="row go">
         <button class="primary big-btn" onclick={start}>Start timer</button>
         <span class="faint small">or press <span class="kbd">{fmtHotkey(hotkey)}</span> in any app, or use the menu-bar icon</span>
+        <span class="spacer"></span>
+        <button class="ghost" title="Log practice you did without the timer" onclick={() => { added = ""; adding = true; }}>Forgot the timer? Add a session</button>
       </div>
     </section>
   {/if}

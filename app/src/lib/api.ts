@@ -174,8 +174,15 @@ export interface RustyTag {
   sessions: number;
   last_played: string;
 }
+export interface HiddenRusty {
+  tag_id: string;
+  name: string;
+  /** When a snooze ends; null means hidden until shown again. */
+  until: string | null;
+}
 export interface Nudges {
   rusty: RustyTag[];
+  hidden: HiddenRusty[];
   idle_instruments: [Instrument, string | null][];
 }
 export interface PastFocus {
@@ -212,6 +219,8 @@ export const api = {
     invoke<FocusView | null>("focus_view", { instrumentName: instrument, weekStart }),
   focusNudges: (instrument: Instrument) =>
     invoke<Nudges>("focus_nudges", { instrumentName: instrument }),
+  rustyHide: (tagId: string, days: number | null) => invoke<void>("rusty_hide", { tagId, days }),
+  rustyUnhide: (tagId: string) => invoke<void>("rusty_unhide", { tagId }),
   focusCreate: (name: string, instrument: Instrument | null, tagIds: string[]) =>
     invoke<string>("focus_create", { name, instrumentName: instrument, tagIds }),
   focusRename: (id: string, name: string) => invoke<void>("focus_rename", { id, name }),

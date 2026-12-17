@@ -1,12 +1,13 @@
 //! Focuses: a named, ordered list of tags Greene is working on.
 
 use crate::db::{new_id, now, Error, Result};
+use crate::settings;
 use crate::stats::{seconds_by_tag_id, segment_tag_ids, segments_with_tag_ids, Filter};
 use crate::Instrument;
 use chrono::{DateTime, FixedOffset};
-use rusqlite::{params, Connection, Row};
+use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde::Serialize;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Focus {
@@ -365,6 +366,8 @@ pub struct RustyTag {
 #[derive(Debug, Clone, Serialize)]
 pub struct Nudges {
     pub rusty: Vec<RustyTag>,
+    /// Tags Greene took off the rusty list (snoozed or for good), still in effect.
+    pub hidden: Vec<HiddenRusty>,
     /// Other instruments with no session in 30+ days: `(instrument, last session start)`.
     pub idle_instruments: Vec<(Instrument, Option<String>)>,
 }
@@ -381,6 +384,9 @@ pub fn nudges(
     let in_focus = active_focus(conn, instrument)?
         .map(|f| f.item_ids)
         .unwrap_or_default();
+    let hidden = hidden_rusty(conn, now)?;
+    let hidden_ids: std::collections::HashSet<&str> =
+        hidden.iter().map(|h| h.tag_id.as_str()).collect();
 
     let mut stmt = conn.prepare(
         "SELECT DISTINCT t.id, t.name, s.id, s.started_at
@@ -405,7 +411,10 @@ pub fn nudges(
     let mut rusty: Vec<RustyTag> = per_tag
         .into_iter()
         .filter(|(id, (_, n, last))| {
-            *n >= RUSTY_MIN_SESSIONS && *last < cutoff && !in_focus.contains(id)
+            *n >= RUSTY_MIN_SESSIONS
+                && *last < cutoff
+                && !in_focus.contains(id)
+                && !hidden_ids.contains(id.as_str())
         })
         .map(|(tag_id, (name, sessions, last))| RustyTag {
             tag_id,
@@ -441,6 +450,80 @@ pub fn nudges(
     }
     Ok(Nudges {
         rusty,
+        hidden,
         idle_instruments,
     })
+}
+
+/// app_state key holding `{tag_id: until}`; `until` is null for "never suggest".
+const RUSTY_HIDDEN_KEY: &str = "rusty_hidden";
+
+/// A tag taken off the "getting rusty" list.
+#[derive(Debug, Clone, Serialize)]
+pub struct HiddenRusty {
+    pub tag_id: String,
+    pub name: String,
+    /// When the snooze ends; `None` means hidden until Greene shows it again.
+    pub until: Option<String>,
+}
+
+fn hidden_map(conn: &Connection) -> Result<BTreeMap<String, Option<String>>> {
+    Ok(settings::get(conn, RUSTY_HIDDEN_KEY)?
+        .and_then(|v| serde_json::from_str(&v).ok())
+        .unwrap_or_default())
+}
+
+fn save_hidden_map(conn: &Connection, map: &BTreeMap<String, Option<String>>) -> Result<()> {
+    let json = serde_json::to_string(map).map_err(|e| Error::Invalid(e.to_string()))?;
+    settings::set(conn, RUSTY_HIDDEN_KEY, &json)
+}
+
+/// Take a tag off the rusty list until `until`, or for good when `None`.
+pub fn hide_rusty(
+    conn: &Connection,
+    tag_id: &str,
+    until: Option<DateTime<FixedOffset>>,
+) -> Result<()> {
+    let mut map = hidden_map(conn)?;
+    map.insert(tag_id.to_string(), until.map(|u| u.to_rfc3339()));
+    save_hidden_map(conn, &map)
+}
+
+/// Let a hidden tag show on the rusty list again.
+pub fn unhide_rusty(conn: &Connection, tag_id: &str) -> Result<()> {
+    let mut map = hidden_map(conn)?;
+    if map.remove(tag_id).is_some() {
+        save_hidden_map(conn, &map)?;
+    }
+    Ok(())
+}
+
+/// Hidden tags still in effect at `now` (expired snoozes and deleted tags are
+/// left out), sorted by name.
+pub fn hidden_rusty(conn: &Connection, now: DateTime<FixedOffset>) -> Result<Vec<HiddenRusty>> {
+    let mut out = Vec::new();
+    for (tag_id, until) in hidden_map(conn)? {
+        if let Some(u) = &until {
+            match DateTime::parse_from_rfc3339(u) {
+                Ok(t) if t > now => {}
+                _ => continue,
+            }
+        }
+        let name: Option<String> = conn
+            .query_row(
+                "SELECT name FROM tags WHERE id = ?1",
+                params![tag_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if let Some(name) = name {
+            out.push(HiddenRusty {
+                tag_id,
+                name,
+                until,
+            });
+        }
+    }
+    out.sort_by_key(|a| a.name.to_lowercase());
+    Ok(out)
 }
