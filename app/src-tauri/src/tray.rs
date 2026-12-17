@@ -149,6 +149,19 @@ fn label(conn: &Connection, s: &ActiveSession) -> String {
     }
 }
 
+/// Most characters of the piece name shown next to the menu-bar clock.
+const MENU_BAR_NAME_CHARS: usize = 12;
+
+fn shorten(s: &str, max: usize) -> String {
+    let s = s.trim();
+    if s.chars().count() <= max {
+        s.to_string()
+    } else {
+        let cut: String = s.chars().take(max - 1).collect();
+        format!("{}…", cut.trim_end())
+    }
+}
+
 /// Update the tray title and menu from the current timer state.
 pub fn refresh(app: &AppHandle) {
     let Some(state) = app.try_state::<AppState>() else {
@@ -166,11 +179,14 @@ pub fn refresh(app: &AppHandle) {
                 let seg = clock(s.current().elapsed_seconds(now));
                 let total = clock(s.elapsed_seconds(now));
                 let p = s.is_paused();
-                // Only the clock goes in the menu bar. macOS drops a status
-                // item that doesn't fit beside the notch and the open app's
-                // menus, and a piece name made it too wide. The name is in the
-                // tooltip and the menu instead.
-                let title = format!("{}{seg}", if p { "⏸ " } else { "" });
+                // Keep the menu-bar title short: macOS drops a status item
+                // that doesn't fit beside the notch and the open app's menus.
+                // The full name is in the tooltip and the menu.
+                let title = format!(
+                    "{}{} {seg}",
+                    if p { "⏸ " } else { "" },
+                    shorten(&name, MENU_BAR_NAME_CHARS)
+                );
                 (
                     Some(title),
                     format!(
