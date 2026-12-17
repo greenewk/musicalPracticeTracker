@@ -3,10 +3,13 @@
   import { api, errorText, type ListenSettings, type ListenStatus } from "../lib/api";
 
   let hotkey = $state("");
-  let recording = $state(false);
+  let clipHotkey = $state("");
+  // Which shortcut is waiting for keys.
+  let recording = $state<"switcher" | "clip" | null>(null);
   let message = $state("");
   let error = $state("");
   api.hotkeyGet().then((h) => (hotkey = h));
+  api.clipHotkeyGet().then((h) => (clipHotkey = h));
 
   // Auto-pause
   let listen = $state<ListenSettings | null>(null);
@@ -40,8 +43,17 @@
       return;
     }
     const accel = [...mods, e.code].join("+");
-    recording = false;
-    api.hotkeySet(accel).then(() => { hotkey = accel; message = "Shortcut saved."; error = ""; }).catch((x) => (error = errorText(x)));
+    const which = recording;
+    recording = null;
+    const set = which === "clip" ? api.clipHotkeySet : api.hotkeySet;
+    set(accel)
+      .then(() => {
+        if (which === "clip") clipHotkey = accel;
+        else hotkey = accel;
+        message = "Shortcut saved.";
+        error = "";
+      })
+      .catch((x) => (error = errorText(x)));
   }
 
   function pretty(h: string) {
@@ -70,13 +82,13 @@
     <h2>Quick switcher shortcut</h2>
     <p class="muted">Opens the switcher from any app.</p>
     <div class="row">
-      <span class="kbd big">{recording ? "Press the new shortcut…" : pretty(hotkey)}</span>
-      <button onclick={() => { recording = !recording; error = ""; message = ""; }}>{recording ? "Cancel" : "Change"}</button>
+      <span class="kbd big">{recording === "switcher" ? "Press the new shortcut…" : pretty(hotkey)}</span>
+      <button onclick={() => { recording = recording === "switcher" ? null : "switcher"; error = ""; message = ""; }}>{recording === "switcher" ? "Cancel" : "Change"}</button>
     </div>
   </section>
   <section>
     <h2>Auto-pause</h2>
-    <p class="muted">Pauses the timer when you stop playing, and leaves out the quiet stretch. It only measures loudness while a session runs. No audio is recorded or saved.</p>
+    <p class="muted">Pauses the timer when you stop playing, and leaves out the quiet stretch. Auto-pause only measures loudness; it never saves audio.</p>
     {#if listen}
       <label class="check"><input type="checkbox" bind:checked={listen.enabled} onchange={saveListen} /> Listen for playing during sessions</label>
       {#if listen.enabled}
@@ -106,6 +118,25 @@
         {:else}
           <p class="faint small">A level meter shows here while a session runs, so you can check the sensitivity.</p>
         {/if}
+      {/if}
+    {/if}
+  </section>
+  <section>
+    <h2>Save the last few minutes</h2>
+    <p class="muted">During a session the app keeps the last few minutes of sound in memory, like a game console's replay. Press the shortcut to save them as a clip in Music › Practice Tracker, attached to the session and what you were playing. Nothing is saved unless you press it, and the memory is cleared when the session ends.</p>
+    {#if listen}
+      <label class="check"><input type="checkbox" bind:checked={listen.replay_enabled} onchange={saveListen} /> Keep the last few minutes during sessions</label>
+      {#if listen.replay_enabled}
+        <div class="row">
+          <span>Keep</span>
+          <select bind:value={listen.replay_minutes} onchange={saveListen}>
+            {#each [1, 2, 3, 5, 10, 15] as m}<option value={m}>{m} minute{m === 1 ? "" : "s"}</option>{/each}
+          </select>
+          <span class="gap"></span>
+          <span>Save with</span>
+          <span class="kbd big">{recording === "clip" ? "Press the new shortcut…" : pretty(clipHotkey)}</span>
+          <button onclick={() => { recording = recording === "clip" ? null : "clip"; error = ""; message = ""; }}>{recording === "clip" ? "Cancel" : "Change"}</button>
+        </div>
       {/if}
     {/if}
   </section>

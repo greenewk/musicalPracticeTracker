@@ -35,6 +35,8 @@ pub struct SessionView {
     pub source: String,
     pub duration_seconds: i64,
     pub segments: Vec<SegmentView>,
+    /// Recordings saved during this session.
+    pub clips: Vec<crate::clips::ClipView>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -86,6 +88,7 @@ pub fn sessions(conn: &Connection, q: &JournalQuery) -> Result<Vec<SessionView>>
                     source: r.get(5)?,
                     duration_seconds: 0,
                     segments: vec![],
+                    clips: vec![],
                 })
             },
         )?
@@ -141,7 +144,22 @@ pub fn sessions(conn: &Connection, q: &JournalQuery) -> Result<Vec<SessionView>>
             tags_by_seg.entry(seg).or_default().push(t);
         }
     }
+    let mut clips_by_session: HashMap<String, Vec<crate::clips::ClipView>> = HashMap::new();
+    for c in crate::clips::list(
+        conn,
+        &crate::clips::ClipQuery {
+            session_ids: out.iter().map(|s| s.id.clone()).collect(),
+            ..Default::default()
+        },
+    )? {
+        if let Some(sid) = c.session_id.clone() {
+            clips_by_session.entry(sid).or_default().push(c);
+        }
+    }
     for s in &mut out {
+        let mut clips = clips_by_session.remove(&s.id).unwrap_or_default();
+        clips.reverse(); // oldest first within a session
+        s.clips = clips;
         let mut segs = by_session.remove(&s.id).unwrap_or_default();
         for g in &mut segs {
             g.tags = tags_by_seg.remove(&g.id).unwrap_or_default();

@@ -3,6 +3,7 @@
   import { dayLabel, localIso, minutes, timeOfDay } from "../lib/format";
   import { store } from "../lib/store.svelte";
   import SessionEditor from "../components/SessionEditor.svelte";
+  import ClipList from "../components/ClipList.svelte";
 
   let instrument = $state<Instrument | null>(null);
   let search = $state("");
@@ -154,6 +155,7 @@
               </div>
             {/if}
             {#if s.notes}<p class="notes">{s.notes}</p>{/if}
+            {#if s.clips?.length}<ClipList clips={s.clips} showTags={s.segments.length > 1} />{/if}
           </div>
           <div class="side">
             <strong class="tnum">{minutes(s.duration_seconds)}</strong>

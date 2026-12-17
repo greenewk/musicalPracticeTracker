@@ -19,6 +19,7 @@ pub struct TrayItems {
     switch: MenuItem<Wry>,
     pause: MenuItem<Wry>,
     stop: MenuItem<Wry>,
+    save_clip: MenuItem<Wry>,
     start_guitar: MenuItem<Wry>,
     start_piano: MenuItem<Wry>,
 }
@@ -30,6 +31,13 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
     let switch = MenuItem::with_id(app, "switch", "Start practicing…", true, None::<&str>)?;
     let pause = MenuItem::with_id(app, "pause", "Pause", false, None::<&str>)?;
     let stop = MenuItem::with_id(app, "stop", "Stop and review", false, None::<&str>)?;
+    let save_clip = MenuItem::with_id(
+        app,
+        "save_clip",
+        "Save the last few minutes",
+        false,
+        None::<&str>,
+    )?;
     let start_guitar = MenuItem::with_id(
         app,
         "start_guitar",
@@ -58,6 +66,7 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
             &start_piano,
             &pause,
             &stop,
+            &save_clip,
             &sep2,
             &journal,
             &quit,
@@ -100,6 +109,7 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
                         show_main(app, Some("review"));
                     }
                 }
+                "save_clip" => crate::save_clip(app),
                 "journal" => show_main(app, Some("journal")),
                 "quit" => app.exit(0),
                 _ => {}
@@ -112,6 +122,7 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
         switch,
         pause,
         stop,
+        save_clip,
         start_guitar,
         start_piano,
     })));
@@ -197,6 +208,21 @@ pub fn refresh(app: &AppHandle) {
             None => (None, "Not practicing".to_string(), false, false),
         }
     };
+    // Replay buffer: label the menu item, and flash the title after a save.
+    let (replay_on, replay_minutes, flash) = match app.try_state::<crate::listen::ListenState>() {
+        Some(ls) => {
+            let st = ls.settings.lock().unwrap();
+            let flash = ls
+                .clip_flash
+                .lock()
+                .unwrap()
+                .filter(|(t, _)| t.elapsed() < Duration::from_secs(3))
+                .map(|(_, text)| text.to_string());
+            (st.replay_enabled, st.replay_minutes, flash)
+        }
+        None => (false, 5, None),
+    };
+    let title = flash.or(title);
     if let Some(tray) = app.tray_by_id(TRAY_ID) {
         let _ = tray.set_title(title.as_deref());
         let _ = tray.set_tooltip(Some(&status));
@@ -213,8 +239,19 @@ pub fn refresh(app: &AppHandle) {
         .set_text(if paused { "Resume" } else { "Pause" });
     let _ = items.pause.set_enabled(running);
     let _ = items.stop.set_enabled(running);
+    let _ = items.save_clip.set_text(format!(
+        "Save the last {replay_minutes} minute{}",
+        if replay_minutes == 1 { "" } else { "s" }
+    ));
+    let _ = items.save_clip.set_enabled(running && replay_on);
     let _ = items.start_guitar.set_enabled(!running);
     let _ = items.start_piano.set_enabled(!running);
+}
+
+/// Refresh from any thread, on the main thread.
+pub fn refresh_soon(app: &AppHandle) {
+    let h = app.clone();
+    let _ = app.run_on_main_thread(move || refresh(&h));
 }
 
 /// Tick once a second to keep the menu-bar clock current, and record a

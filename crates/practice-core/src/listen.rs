@@ -1,8 +1,8 @@
 //! Auto-pause: decide from microphone loudness whether you're playing.
 //!
-//! Only loudness numbers come in here, one reading about every 100 ms. No
-//! audio is kept anywhere: the app turns each slice of sound into a single
-//! level in decibels and throws the samples away.
+//! Only loudness numbers come in here, one reading about every 100 ms.
+//! (The separate replay buffer, if switched on, keeps the last few minutes
+//! of audio in memory only, until you save a clip or the session ends.)
 //!
 //! The detector learns the room's background level (the "floor") and treats
 //! anything clearly above it as sound. It answers two questions:
@@ -44,6 +44,9 @@ pub struct ListenSettings {
     pub sensitivity: Sensitivity,
     /// Resume a session the mic paused when steady playing comes back.
     pub auto_resume: bool,
+    /// Keep the last few minutes in memory so they can be saved as a clip.
+    pub replay_enabled: bool,
+    pub replay_minutes: i64,
 }
 
 impl Default for ListenSettings {
@@ -53,12 +56,19 @@ impl Default for ListenSettings {
             pause_after_seconds: 120,
             sensitivity: Sensitivity::Normal,
             auto_resume: true,
+            replay_enabled: true,
+            replay_minutes: 5,
         }
     }
 }
 
 pub const MIN_PAUSE_AFTER_SECONDS: i64 = 60;
 pub const MAX_PAUSE_AFTER_SECONDS: i64 = 10 * 60;
+pub const MAX_REPLAY_MINUTES: i64 = 15;
+
+/// Default shortcut for saving the last few minutes.
+pub const DEFAULT_CLIP_HOTKEY: &str = "Control+Alt+KeyR";
+pub const CLIP_HOTKEY_KEY: &str = "clip_hotkey";
 
 pub fn get_settings(conn: &Connection) -> Result<ListenSettings> {
     Ok(settings::get(conn, SETTINGS_KEY)?
@@ -71,6 +81,7 @@ pub fn set_settings(conn: &Connection, s: &ListenSettings) -> Result<ListenSetti
     s.pause_after_seconds = s
         .pause_after_seconds
         .clamp(MIN_PAUSE_AFTER_SECONDS, MAX_PAUSE_AFTER_SECONDS);
+    s.replay_minutes = s.replay_minutes.clamp(1, MAX_REPLAY_MINUTES);
     settings::set(conn, SETTINGS_KEY, &serde_json::to_string(&s).unwrap())?;
     Ok(s)
 }

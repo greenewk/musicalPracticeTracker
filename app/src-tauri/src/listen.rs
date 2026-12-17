@@ -1,10 +1,12 @@
-//! Auto-pause from the microphone.
+//! The microphone: auto-pause, and the replay buffer for clips.
 //!
 //! While a session runs, one thread keeps the default input device open and
-//! turns each ~100 ms of sound into a single loudness number. The samples are
-//! dropped right there in the audio callback: nothing is recorded or saved.
+//! turns each ~100 ms of sound into a single loudness number for auto-pause.
+//! If "keep the last few minutes" is on, samples also go into an in-memory
+//! ring buffer (see `replay`), which is dropped when the session ends.
 //! The mic is closed whenever no session is running or you paused by hand.
 
+use crate::replay::Replay;
 use crate::{notify_changed, AppState};
 use chrono::{DateTime, FixedOffset, Local};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
@@ -13,7 +15,7 @@ use practice_core::listen::{self, Detector, ListenSettings, Reading};
 use practice_core::timer;
 use serde::Serialize;
 use std::sync::mpsc::{channel, Receiver, Sender};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager};
 
@@ -33,6 +35,10 @@ pub struct ListenStatus {
 pub struct ListenState {
     pub settings: Mutex<ListenSettings>,
     pub status: Mutex<ListenStatus>,
+    /// The last few minutes, while a session runs with replay on.
+    pub replay: Arc<Mutex<Option<Replay>>>,
+    /// A moment of feedback in the menu bar after saving a clip (or failing).
+    pub clip_flash: Mutex<Option<(Instant, &'static str)>>,
 }
 
 impl ListenState {
@@ -40,6 +46,8 @@ impl ListenState {
         Self {
             settings: Mutex::new(settings),
             status: Mutex::new(ListenStatus::default()),
+            replay: Arc::new(Mutex::new(None)),
+            clip_flash: Mutex::new(None),
         }
     }
 }
@@ -56,21 +64,47 @@ struct Mic {
     started: Instant,
     heard_anything: bool,
     detector: Detector,
+    replay_minutes: i64,
 }
 
-fn open_mic(settings: &ListenSettings, started: Instant) -> Result<Mic, String> {
+fn open_mic(
+    settings: &ListenSettings,
+    started: Instant,
+    replay: &Arc<Mutex<Option<Replay>>>,
+) -> Result<Mic, String> {
     let host = cpal::default_host();
     let device = host.default_input_device().ok_or("No microphone found.")?;
     let config = device
         .default_input_config()
         .map_err(|e| format!("Couldn't read the microphone's settings: {e}"))?;
     let frame = (config.sample_rate() as usize * config.channels() as usize / 10).max(1);
+    {
+        // Keep what's buffered across a pause, unless the format changed.
+        let mut r = replay.lock().unwrap();
+        let fits = r.as_ref().is_some_and(|r| {
+            r.matches(
+                config.sample_rate(),
+                config.channels(),
+                settings.replay_minutes,
+            )
+        });
+        if !settings.replay_enabled {
+            *r = None;
+        } else if !fits {
+            *r = Some(Replay::new(
+                config.sample_rate(),
+                config.channels(),
+                settings.replay_minutes,
+            ));
+        }
+    }
     let (tx, rx) = channel();
+    let rp = replay.clone();
     let stream = match config.sample_format() {
-        SampleFormat::F32 => build::<f32>(&device, config.into(), frame, tx),
-        SampleFormat::I16 => build::<i16>(&device, config.into(), frame, tx),
-        SampleFormat::I32 => build::<i32>(&device, config.into(), frame, tx),
-        SampleFormat::U16 => build::<u16>(&device, config.into(), frame, tx),
+        SampleFormat::F32 => build::<f32>(&device, config.into(), frame, tx, rp),
+        SampleFormat::I16 => build::<i16>(&device, config.into(), frame, tx, rp),
+        SampleFormat::I32 => build::<i32>(&device, config.into(), frame, tx, rp),
+        SampleFormat::U16 => build::<u16>(&device, config.into(), frame, tx, rp),
         f => return Err(format!("Unsupported microphone format {f}.")),
     }
     .map_err(|e| format!("Couldn't open the microphone: {e}"))?;
@@ -84,6 +118,7 @@ fn open_mic(settings: &ListenSettings, started: Instant) -> Result<Mic, String> 
         started,
         heard_anything: false,
         detector: Detector::new(settings.sensitivity, 0.0),
+        replay_minutes: settings.replay_minutes,
     })
 }
 
@@ -92,6 +127,7 @@ fn build<T>(
     config: cpal::StreamConfig,
     frame: usize,
     tx: Sender<f32>,
+    replay: Arc<Mutex<Option<Replay>>>,
 ) -> Result<cpal::Stream, cpal::Error>
 where
     T: SizedSample,
@@ -101,6 +137,11 @@ where
     device.build_input_stream(
         config,
         move |data: &[T], _: &_| {
+            if let Some(r) = replay.lock().unwrap().as_mut() {
+                for &x in data {
+                    r.push(f32::from_sample(x));
+                }
+            }
             for &x in data {
                 buf.push(f32::from_sample(x));
                 if buf.len() >= frame {
@@ -133,7 +174,14 @@ pub fn spawn(app: AppHandle) {
             let auto_paused = session
                 .as_ref()
                 .is_some_and(|s| s.is_paused() && s.auto_paused);
-            let want = settings.enabled && (running || auto_paused);
+            let want = (settings.enabled || settings.replay_enabled) && (running || auto_paused);
+            // The replay buffer lives for one session (it survives a pause).
+            if session.is_none() || !settings.replay_enabled {
+                let mut r = ls.replay.lock().unwrap();
+                if r.is_some() {
+                    *r = None;
+                }
+            }
 
             if !want {
                 if mic.take().is_some() {
@@ -147,7 +195,7 @@ pub fn spawn(app: AppHandle) {
                 if failed_at.is_some_and(|t| t.elapsed() < RETRY) {
                     continue;
                 }
-                match open_mic(&settings, Instant::now()) {
+                match open_mic(&settings, Instant::now(), &ls.replay) {
                     Ok(m) => {
                         mic = Some(m);
                         failed_at = None;
@@ -163,6 +211,19 @@ pub fn spawn(app: AppHandle) {
                         continue;
                     }
                 }
+            }
+            // Replay switched on or resized mid-session: reopen to set it up.
+            let replay_stale = {
+                let r = ls.replay.lock().unwrap();
+                settings.replay_enabled && r.is_none()
+            };
+            if replay_stale
+                || mic
+                    .as_ref()
+                    .is_some_and(|m| m.replay_minutes != settings.replay_minutes)
+            {
+                mic = None;
+                continue;
             }
             let m = mic.as_mut().unwrap();
             m.detector.set_sensitivity(settings.sensitivity);
@@ -197,7 +258,9 @@ pub fn spawn(app: AppHandle) {
                 let st = app.state::<AppState>();
                 let db = st.db.lock().unwrap();
                 let n = now();
-                if running && r.quiet_seconds >= settings.pause_after_seconds as f64 {
+                if !settings.enabled {
+                    false
+                } else if running && r.quiet_seconds >= settings.pause_after_seconds as f64 {
                     let since =
                         n - chrono::Duration::milliseconds((r.quiet_seconds * 1000.0) as i64);
                     timer::auto_pause(&db, since, n).ok().flatten().is_some()

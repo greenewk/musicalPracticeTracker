@@ -17,7 +17,7 @@ pub enum Error {
 pub type Result<T> = std::result::Result<T, Error>;
 
 const SCHEMA: &str = include_str!("schema.sql");
-pub const SCHEMA_VERSION: i64 = 2;
+pub const SCHEMA_VERSION: i64 = 3;
 
 /// Attributes every new database starts with. More can be added by the user.
 pub const DEFAULT_ATTRIBUTES: &[&str] = &["Artist", "Key", "Tuning", "Genre", "Course"];
@@ -47,8 +47,9 @@ fn migrate(conn: &Connection) -> Result<()> {
                 params![new_id(), name, now],
             )?;
         }
-    } else if version < 2 {
-        // Every statement is IF NOT EXISTS, so this only adds the focus tables.
+    } else if version < SCHEMA_VERSION {
+        // Every statement is IF NOT EXISTS, so this only adds the new tables
+        // (v2: focus, v3: clips).
         conn.execute_batch(SCHEMA)?;
     }
     if version < SCHEMA_VERSION {

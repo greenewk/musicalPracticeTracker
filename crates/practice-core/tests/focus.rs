@@ -132,7 +132,15 @@ fn migrates_v1_database() {
     let v: i64 = conn
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(v, 2);
+    assert_eq!(v, practice_core::db::SCHEMA_VERSION);
+    let clips: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('clips', 'clip_tags')",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(clips, 2, "v3 tables added too");
 }
 
 fn ts(s: &str) -> DateTime<FixedOffset> {

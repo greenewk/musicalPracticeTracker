@@ -4,6 +4,8 @@
   import { rank } from "../lib/fuzzy";
   import { store } from "../lib/store.svelte";
   import { kindSuggestions } from "../lib/kinds";
+  import ClipList from "../components/ClipList.svelte";
+  import type { ClipView } from "../lib/api";
 
   let search = $state("");
   let instrument = $state<Instrument | null>(null);
@@ -17,6 +19,13 @@
   let mergeQuery = $state("");
   let mergeTarget = $state<string | null>(null);
   let confirmDelete = $state(false);
+  // Recordings of the selected tag, newest first.
+  let clips = $state<ClipView[]>([]);
+  $effect(() => {
+    const id = selectedId;
+    clips = [];
+    if (id) api.clipsList(id).then((c) => { if (selectedId === id) clips = c; }).catch(() => {});
+  });
 
   // Imported titles are all pieces; offer to fix the obvious techniques/concepts.
   let dismissedKinds = $state(localStorage.getItem("kindCleanupDismissed") === "1");
@@ -209,6 +218,13 @@
       </div>
       <p class="faint small">Separate several values with commas, for example two artists.</p>
       <div class="row"><input class="small-in" placeholder="New detail, e.g. Capo" bind:value={newAttr} /><button onclick={addAttribute} disabled={!newAttr.trim()}>Add</button></div>
+
+      {#if clips.length}
+        <div class="block">
+          <h3>Recordings</h3>
+          <ClipList {clips} showDate />
+        </div>
+      {/if}
 
       <hr class="divider" />
       <label class="check"><input type="checkbox" checked={selected.practice_only} onchange={(e) => update({ practice_only: e.currentTarget.checked })} /> App only (don't sync to PersonalSite)</label>
