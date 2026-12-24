@@ -69,7 +69,7 @@
       {placeholder}
       spellcheck="false"
     />
-    {#if open && options.length && query.trim()}
+    {#if open && options.length}
       <ul>
         {#each options as o, i}
           <li><button class:hl={i === hl} onmousedown={(e) => { e.preventDefault(); choose(o); }}>
