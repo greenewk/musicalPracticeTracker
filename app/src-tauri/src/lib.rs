@@ -157,6 +157,7 @@ pub fn run() {
             commands::timer_details,
             commands::timer_pause,
             commands::timer_resume,
+            commands::timer_keep_idle,
             commands::timer_stop,
             commands::timer_cancel,
             commands::timer_check_gap,
