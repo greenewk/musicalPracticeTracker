@@ -123,6 +123,14 @@ pub fn timer_pause(app: AppHandle, state: State<AppState>) -> R<()> {
     Ok(())
 }
 
+/// "I was still playing": undo an idle pause and count the idle time.
+#[tauri::command]
+pub fn timer_keep_idle(app: AppHandle, state: State<AppState>) -> R<()> {
+    timer::keep_idle_time(&state.db.lock().unwrap(), now()).map_err(err)?;
+    notify_changed(&app);
+    Ok(())
+}
+
 #[tauri::command]
 pub fn timer_resume(app: AppHandle, state: State<AppState>) -> R<()> {
     timer::resume(&state.db.lock().unwrap(), now()).map_err(err)?;

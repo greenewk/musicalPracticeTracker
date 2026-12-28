@@ -21,28 +21,19 @@ export interface ActiveSession {
   segments: ActiveSegment[];
   notes: string | null;
   last_heartbeat: string;
-  /** Paused by the microphone, not by hand. */
+  /** Paused because the Mac sat idle, not by hand. */
   auto_paused?: boolean;
+  /** When the idle stretch began. */
+  idle_since?: string | null;
 }
-export type Sensitivity = "low" | "normal" | "high";
 export interface ListenSettings {
   enabled: boolean;
-  pause_after_seconds: number;
-  sensitivity: Sensitivity;
-  auto_resume: boolean;
+  idle_minutes: number;
   replay_enabled: boolean;
   replay_minutes: number;
 }
-export interface ListenReading {
-  level_db: number;
-  floor_db: number;
-  threshold_db: number;
-  quiet_seconds: number;
-  playing: boolean;
-}
 export interface ListenStatus {
   listening: boolean;
-  reading: ListenReading | null;
   error: string | null;
 }
 export interface DraftSegment {
@@ -199,6 +190,7 @@ export const api = {
   timerDetails: (metronomeUsed: boolean, bpm: number | null, notes: string | null) =>
     invoke<void>("timer_details", { metronomeUsed, bpm, notes }),
   timerPause: () => invoke<void>("timer_pause"),
+  timerKeepIdle: () => invoke<void>("timer_keep_idle"),
   timerResume: () => invoke<void>("timer_resume"),
   timerStop: () => invoke<Draft>("timer_stop"),
   timerCancel: () => invoke<void>("timer_cancel"),

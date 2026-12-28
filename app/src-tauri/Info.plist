@@ -3,6 +3,6 @@
 <plist version="1.0">
 <dict>
   <key>NSMicrophoneUsageDescription</key>
-  <string>During a session, Practice Tracker listens so it can pause the timer when you stop playing, and keeps the last few minutes in memory so you can save a clip. Nothing is saved unless you save a clip.</string>
+  <string>During a session, Practice Tracker keeps the last few minutes of sound in memory so you can save them as a clip. Nothing is saved unless you save a clip.</string>
 </dict>
 </plist>

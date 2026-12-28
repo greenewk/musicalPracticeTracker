@@ -24,7 +24,10 @@
   const paused = $derived(!!current && !current.running_since);
   const autoPaused = $derived(paused && !!active?.auto_paused);
 
-  // Auto-pause: what the mic is doing, checked once a second while a session runs.
+  // Idle pause and clips: settings, and whether the mic (clips only) is working.
+  const idleMinutes = $derived(
+    autoPaused && active?.idle_since ? Math.max(1, Math.round((now - new Date(active.idle_since).getTime()) / 60000)) : 0,
+  );
   let listen = $state<ListenSettings | null>(null);
   let mic = $state<ListenStatus | null>(null);
   api.listenSettingsGet().then((l) => (listen = l)).catch(() => {});
@@ -123,13 +126,25 @@
     <div class="banner"><span>A finished session is waiting for review.</span><span class="spacer"></span><button class="primary" onclick={onReview}>Review it</button></div>
   {/if}
 
+  {#if active && current && autoPaused}
+    <div class="banner idle" role="alert">
+      <div class="idle-text">
+        <strong>Paused: no keyboard or mouse input for {listen?.idle_minutes ?? 15} minutes.</strong>
+        <span>The idle time{active.idle_since ? ` since ${timeOfDay(active.idle_since)}` : ""} isn't counted. If you were playing the whole time, keep it.</span>
+      </div>
+      <span class="spacer"></span>
+      <button class="primary" onclick={() => run(api.timerKeepIdle)}>I was still playing (keep {idleMinutes} min)</button>
+      <button onclick={() => run(api.timerResume)}>Resume</button>
+    </div>
+  {/if}
+
   {#if active && current}
-    <section class="panel running">
+    <section class="panel running" class:idle={autoPaused}>
       <div class="row">
         <span class="inst {active.instrument}">{active.instrument === "guitar" ? "Guitar" : "Piano"}</span>
         <span class="faint small tnum">Session {clock(sessionTotal)}</span>
       </div>
-      <div class="what">{tagLabel(current.tag_ids)}{#if autoPaused} <span class="faint">· paused, it went quiet</span>{:else if paused} <span class="faint">· paused</span>{/if}</div>
+      <div class="what">{tagLabel(current.tag_ids)}{#if autoPaused} <span class="faint">· paused, idle</span>{:else if paused} <span class="faint">· paused</span>{/if}</div>
       <div class="big" class:paused>{clock(segmentElapsed(current, now))}</div>
 
       <div class="row details">
@@ -156,19 +171,15 @@
       {#if store.clipNotice}
         <p class="small" class:error={!store.clipNotice.ok} class:muted={store.clipNotice.ok}>{store.clipNotice.text}</p>
       {/if}
-      {#if listen?.enabled || listen?.replay_enabled}
+      {#if (listen?.enabled || listen?.replay_enabled) && !paused}
         <div class="mic faint small">
           {#if mic?.error}
             <span class="error">{mic.error}</span>
-          {:else if autoPaused}
-            <span class="dot"></span>{listen.auto_resume ? "Resumes when you start playing again." : "Press Resume when you start again."}
-          {:else if mic?.listening}
-            <span class="dot on"></span>{[
-              listen.enabled ? `Auto-pause after ${Math.round(listen.pause_after_seconds / 60)} min of quiet` : "",
-              listen.replay_enabled ? `keeping the last ${listen.replay_minutes} min (${fmtHotkey(clipHotkey)} saves it)` : "",
+          {:else}
+            <span class="dot" class:on={mic?.listening}></span>{[
+              listen.enabled ? `Pauses after ${listen.idle_minutes} min with no keyboard or mouse input` : "",
+              listen.replay_enabled ? (mic?.listening ? `keeping the last ${listen.replay_minutes} min (${fmtHotkey(clipHotkey)} saves it)` : "starting the microphone for clips…") : "",
             ].filter(Boolean).join(" · ").replace(/^./, (c) => c.toUpperCase())}
-          {:else if !paused}
-            <span class="dot"></span>Starting the microphone…
           {/if}
         </div>
       {/if}
@@ -238,6 +249,11 @@
   .what { font-size: 22px; font-weight: 650; letter-spacing: -0.01em; margin-top: 4px; }
   .big { font-size: 76px; font-weight: 250; font-variant-numeric: tabular-nums; letter-spacing: -0.03em; line-height: 1; margin: -4px 0 4px; }
   .big.paused { color: var(--faint); }
+  .banner.idle { background: color-mix(in srgb, var(--warn) 16%, var(--surface)); border: 1px solid var(--warn); padding: 14px 16px; gap: 10px; flex-wrap: wrap; }
+  .idle-text { display: flex; flex-direction: column; gap: 2px; }
+  .idle-text strong { color: var(--warn); font-size: 15px; }
+  .idle-text span { color: var(--muted); font-size: 13px; }
+  .panel.running.idle .big { color: var(--warn); opacity: 0.8; }
   .mic { display: flex; align-items: center; gap: 7px; min-height: 18px; }
   .mic .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--faint); flex-shrink: 0; }
   .mic .dot.on { background: var(--muted); box-shadow: 0 0 0 3px color-mix(in srgb, var(--muted) 25%, transparent); }

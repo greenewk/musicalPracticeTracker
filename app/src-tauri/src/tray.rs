@@ -193,17 +193,22 @@ pub fn refresh(app: &AppHandle) {
                 // Keep the menu-bar title short: macOS drops a status item
                 // that doesn't fit beside the notch and the open app's menus.
                 // The full name is in the tooltip and the menu.
-                let title = format!(
-                    "{}{} {seg}",
-                    if p { "⏸ " } else { "" },
-                    shorten(&name, MENU_BAR_NAME_CHARS)
-                );
+                // An idle pause says so loudly, in case you're still playing.
+                let title = if s.auto_paused {
+                    format!("⏸ PAUSED (idle) {seg}")
+                } else {
+                    format!(
+                        "{}{} {seg}",
+                        if p { "⏸ " } else { "" },
+                        shorten(&name, MENU_BAR_NAME_CHARS)
+                    )
+                };
                 (
                     Some(title),
                     format!(
                         "{name} · {seg} (session {total}){}",
                         if s.auto_paused {
-                            " · paused, quiet"
+                            " · paused, no keyboard or mouse input"
                         } else {
                             ""
                         }

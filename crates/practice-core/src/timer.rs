@@ -74,9 +74,12 @@ pub struct ActiveSession {
     pub notes: Option<String>,
     /// Last time the app confirmed it was alive while this session ran.
     pub last_heartbeat: Dt,
-    /// Paused by the microphone (not by hand), so playing again may resume it.
+    /// Paused because the Mac sat idle (not by hand).
     #[serde(default)]
     pub auto_paused: bool,
+    /// When the idle stretch began, so "I was still playing" can count it.
+    #[serde(default)]
+    pub idle_since: Option<Dt>,
 }
 
 impl ActiveSession {
@@ -168,6 +171,7 @@ pub fn start(
         notes: None,
         last_heartbeat: now,
         auto_paused: false,
+        idle_since: None,
     };
     save(conn, &s)?;
     Ok(s)
@@ -183,6 +187,7 @@ pub fn switch(conn: &Connection, tag_ids: Vec<String>, now: Dt) -> Result<Active
     s.segments.push(ActiveSegment::new(tag_ids, now));
     s.last_heartbeat = now;
     s.auto_paused = false;
+    s.idle_since = None;
     save(conn, &s)?;
     Ok(s)
 }
@@ -220,6 +225,7 @@ pub fn pause(conn: &Connection, now: Dt) -> Result<ActiveSession> {
     s.current_mut().halt(now);
     s.last_heartbeat = now;
     s.auto_paused = false;
+    s.idle_since = None;
     save(conn, &s)?;
     Ok(s)
 }
@@ -231,37 +237,43 @@ pub fn resume(conn: &Connection, now: Dt) -> Result<ActiveSession> {
     }
     s.last_heartbeat = now;
     s.auto_paused = false;
+    s.idle_since = None;
     save(conn, &s)?;
     Ok(s)
 }
 
-/// The microphone heard nothing since `quiet_since`: pause, and don't count
-/// the quiet stretch. Returns None if nothing was running.
-pub fn auto_pause(conn: &Connection, quiet_since: Dt, now: Dt) -> Result<Option<ActiveSession>> {
+/// No keyboard or mouse input since `idle_since`: pause, and don't count the
+/// idle stretch (unless you say you were still playing). Returns None if
+/// nothing was running.
+pub fn auto_pause(conn: &Connection, idle_since: Dt, now: Dt) -> Result<Option<ActiveSession>> {
     let Some(mut s) = active(conn)? else {
         return Ok(None);
     };
     let Some(since) = s.current().running_since else {
         return Ok(None);
     };
-    s.current_mut().halt(quiet_since.clamp(since, now));
+    let from = idle_since.clamp(since, now);
+    s.current_mut().halt(from);
     s.last_heartbeat = now;
     s.auto_paused = true;
+    s.idle_since = Some(from);
     save(conn, &s)?;
     Ok(Some(s))
 }
 
-/// Playing again after an auto-pause. Leaves sessions paused by hand alone.
-pub fn auto_resume(conn: &Connection, now: Dt) -> Result<Option<ActiveSession>> {
+/// "I was still playing": undo an idle pause as if it never happened, so the
+/// idle stretch and the time since both count. Leaves other pauses alone.
+pub fn keep_idle_time(conn: &Connection, now: Dt) -> Result<Option<ActiveSession>> {
     let Some(mut s) = active(conn)? else {
         return Ok(None);
     };
-    if !(s.auto_paused && s.is_paused()) {
+    let (true, Some(from)) = (s.auto_paused && s.is_paused(), s.idle_since) else {
         return Ok(None);
-    }
-    s.current_mut().running_since = Some(now);
+    };
+    s.current_mut().running_since = Some(from);
     s.last_heartbeat = now;
     s.auto_paused = false;
+    s.idle_since = None;
     save(conn, &s)?;
     Ok(Some(s))
 }
@@ -409,29 +421,36 @@ mod tests {
     }
 
     #[test]
-    fn auto_pause_trims_the_quiet_and_resumes_only_its_own_pause() {
+    fn idle_pause_trims_and_can_be_undone() {
         let conn = open_in_memory().unwrap();
         start(&conn, Instrument::Guitar, vec![], at(0)).unwrap();
-        // Quiet from minute 10, noticed at minute 12.
-        let s = auto_pause(&conn, at(10), at(12)).unwrap().unwrap();
+        // Idle from minute 10, noticed at minute 25.
+        let s = auto_pause(&conn, at(10), at(25)).unwrap().unwrap();
         assert!(s.is_paused() && s.auto_paused);
-        assert_eq!(s.elapsed_seconds(at(20)), 10 * 60);
-        assert!(auto_pause(&conn, at(12), at(13)).unwrap().is_none());
-        let s = auto_resume(&conn, at(20)).unwrap().unwrap();
-        assert!(!s.is_paused() && !s.auto_paused);
-        assert_eq!(s.elapsed_seconds(at(25)), 15 * 60);
-        // Quiet "since" before the segment ran is clamped to its start.
-        switch(&conn, vec![], at(30)).unwrap();
-        let s = auto_pause(&conn, at(25), at(32)).unwrap().unwrap();
-        assert_eq!(s.current().elapsed_seconds(at(40)), 0);
-        // A pause by hand is never auto-resumed.
-        resume(&conn, at(33)).unwrap();
-        pause(&conn, at(34)).unwrap();
-        assert!(auto_resume(&conn, at(35)).unwrap().is_none());
-        // Old saved state without the field still loads.
+        assert_eq!(s.elapsed_seconds(at(40)), 10 * 60, "idle time not counted");
+        assert!(auto_pause(&conn, at(25), at(26)).unwrap().is_none());
+        // "I was still playing" at minute 30: everything since 0 counts.
+        let s = keep_idle_time(&conn, at(30)).unwrap().unwrap();
+        assert!(!s.is_paused() && !s.auto_paused && s.idle_since.is_none());
+        assert_eq!(s.elapsed_seconds(at(30)), 30 * 60);
+        // A plain resume after an idle pause drops the idle time.
+        auto_pause(&conn, at(40), at(55)).unwrap();
+        let s = resume(&conn, at(60)).unwrap();
+        assert_eq!(s.elapsed_seconds(at(60)), 40 * 60);
+        assert!(keep_idle_time(&conn, at(61)).unwrap().is_none());
+        // Idle "since" before the segment ran is clamped to its start.
+        switch(&conn, vec![], at(70)).unwrap();
+        let s = auto_pause(&conn, at(50), at(85)).unwrap().unwrap();
+        assert_eq!(s.current().elapsed_seconds(at(90)), 0);
+        // A pause by hand can't be "kept".
+        resume(&conn, at(90)).unwrap();
+        pause(&conn, at(91)).unwrap();
+        assert!(keep_idle_time(&conn, at(92)).unwrap().is_none());
+        // Old saved state without the new fields still loads.
         let mut v: serde_json::Value =
             serde_json::from_str(&settings::get(&conn, ACTIVE_KEY).unwrap().unwrap()).unwrap();
         v.as_object_mut().unwrap().remove("auto_paused");
+        v.as_object_mut().unwrap().remove("idle_since");
         settings::set(&conn, ACTIVE_KEY, &v.to_string()).unwrap();
         assert!(!active(&conn).unwrap().unwrap().auto_paused);
     }
